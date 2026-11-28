@@ -301,7 +301,7 @@
         if (btn) { const b = document.createElement('button'); b.dataset.act = btn[0]; b.textContent = btn[1]; bannerEl.appendChild(b); }
         document.documentElement.style.setProperty('--sync-h', text ? '30px' : '0px');
     }
-    const REASONS = { table_busy: 'الطاولة اتشغلت من جهاز تاني', bad_item: 'صنف مش متاح', bad_qty: 'كمية غير صحيحة', bad_order: 'الطلب مش موجود أو اتقفل', forbidden: 'مفيش صلاحية' };
+    const REASONS = { table_busy: 'الطاولة اتشغلت من جهاز تاني', bad_item: 'صنف مش متاح', bad_qty: 'كمية غير صحيحة', bad_order: 'الطلب مش موجود أو اتقفل', forbidden: 'مفيش صلاحية', not_allowed: 'مش من صلاحياتك', bad_transition: 'حالة الطلب اتغيّرت من جهاز تاني' };
     function describeOp(o) {
         const tb = typeof tables !== 'undefined' ? tables : [];
         const n = id => { const t = tb.find(x => x.id === id); return t ? ' — طاولة ' + t.number : ''; };
