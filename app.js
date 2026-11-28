@@ -961,6 +961,10 @@ function hasPermission(perm) {
     return currentUser.permissions && currentUser.permissions[perm] === true;
 }
 
+function canKitchen() {
+    return currentUser?.type === 'owner' || ['chef', 'admin'].includes(currentUser?.role);
+}
+
 function updateUIByPermissions() {
     const expenseBtn = document.getElementById('dashExpenseBtn');
     const closeShiftBtn = document.getElementById('dashCloseShiftBtn');
@@ -2052,7 +2056,7 @@ async function loadActiveOrders() {
     orders = {};
     (data || []).forEach(order => {
         orders[order.id] = order;
-        if (!orderStatus[order.id]) {
+        {
             orderStatus[order.id] = order.status || 'pending';
         }
     });
@@ -2288,7 +2292,9 @@ async function viewKitchenOrder(orderId) {
     }
 
     let actionButtons = '';
-    if (order.status === 'pending') {
+    if (!canKitchen()) {
+        actionButtons = '';
+    } else if (order.status === 'pending') {
         actionButtons = `<button class="btn btn-primary btn-block" onclick="startPreparing('${safeId(orderId)}')"><i class="fa-solid fa-utensils"></i> ${t('start_preparing')}</button>`;
     } else if (order.status === 'preparing') {
         actionButtons = `<button class="btn btn-success btn-block" onclick="markAsReady('${safeId(orderId)}')"><i class="fa-solid fa-check"></i> ${t('ready_for_delivery')}</button>`;
@@ -2311,12 +2317,15 @@ async function viewKitchenOrder(orderId) {
 // ORDER WORKFLOW
 // ============================================================
 async function startPreparing(orderId) {
-    if (currentUser?.role !== 'chef' && currentUser?.type !== 'owner' && !hasPermission('orders')) {
+    if (!canKitchen()) {
         showToast(t('error_permission'), 'error');
         return;
     }
+    const cur = Object.values(orders).find(o => o.id === orderId)?.status;
+    if (cur && cur !== 'pending') { showToast('الطلب اتحرّك لحالة تانية', 'info'); await loadActiveOrders(); renderKitchenOrders(); renderTables(); closeSheet('kitchenOrderOverlay'); return; }
     try {
-        await supabaseClient.from('orders').update({ status: 'preparing' }).eq('id', orderId);
+        const { error: stErr } = await supabaseClient.from('orders').update({ status: 'preparing' }).eq('id', orderId);
+        if (stErr) { showToast(t('error_permission'), 'error'); return; }
         orderStatus[orderId] = 'preparing';
         showToast(t('preparing_started'), 'info');
         await loadActiveOrders();
@@ -2330,12 +2339,15 @@ async function startPreparing(orderId) {
 }
 
 async function markAsReady(orderId) {
-    if (currentUser?.role !== 'chef' && currentUser?.type !== 'owner' && !hasPermission('orders')) {
+    if (!canKitchen()) {
         showToast(t('error_permission'), 'error');
         return;
     }
+    const cur2 = Object.values(orders).find(o => o.id === orderId)?.status;
+    if (cur2 === 'ready') { showToast('الطلب جاهز بالفعل', 'info'); return; }
     try {
-        await supabaseClient.from('orders').update({ status: 'ready' }).eq('id', orderId);
+        const { error: stErr2 } = await supabaseClient.from('orders').update({ status: 'ready' }).eq('id', orderId);
+        if (stErr2) { showToast(t('error_permission'), 'error'); return; }
         orderStatus[orderId] = 'ready';
 
         const order = Object.values(orders).find(o => o.id === orderId);
@@ -2412,7 +2424,7 @@ function openTableSheet(tableId) {
         return;
     }
 
-    const status = orderStatus[activeOrder.id] || activeOrder.status || 'pending';
+    const status = activeOrder.status || orderStatus[activeOrder.id] || 'pending';
     const isReady = status === 'ready';
     const isPaid = status === 'paid';
 
@@ -2434,8 +2446,10 @@ function openTableSheet(tableId) {
         }
     } else if (isPaid) {
         actionButtons = `<button class="btn btn-success" style="flex:1;" disabled><i class="fa-solid fa-check"></i> ${t('paid')}</button>`;
+    } else if (isReady && !isPaid) {
+        actionButtons = `<button class="btn btn-success" style="flex:1;" disabled><i class="fa-solid fa-bell-concierge"></i> جاهز للتسليم — طاولة ${Number(table.number)}</button>`;
     } else if (!isReady && !isPaid) {
-        if (currentUser?.role === 'chef' || currentUser?.type === 'owner' || hasPermission('orders')) {
+        if (canKitchen()) {
             actionButtons = `<button class="btn btn-primary" style="flex:1;" onclick="startPreparing('${safeId(activeOrder.id)}')"><i class="fa-solid fa-utensils"></i> ${t('start_preparing')}</button>`;
         } else {
             actionButtons = `<button class="btn btn-ghost" style="flex:1;" disabled><i class="fa-solid fa-clock"></i> ${t('pending')}</button>`;
@@ -3631,16 +3645,39 @@ async function renderReadyStrip() {
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!window.VAPID_PUBLIC_KEY;
 function b64uToU8(s) { const b = (s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(b), c => c.charCodeAt(0)); }
 async function registerPush() {
-    if (!pushSupported() || Notification.permission !== 'granted' || !currentUser || currentUser.offline) return;
+    if (!currentUser || currentUser.offline) return;
+    if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
+        pushProblem('المتصفح ده مش بيدعم الإشعارات الخارجية. على أيفون: ضيف الموقع للشاشة الرئيسية الأول.'); return;
+    }
+    if (!window.VAPID_PUBLIC_KEY) { if (currentUser.type === 'owner') pushProblem('الإشعارات الخارجية معطّلة: مفتاح VAPID ناقص في config.js'); return; }
+    if (Notification.permission === 'denied') { pushProblem('الإشعارات محظورة للموقع. فعّلها من إعدادات المتصفح (الموقع ← الإشعارات).'); return; }
+    if (Notification.permission !== 'granted') return;
     try {
         const reg = await navigator.serviceWorker.ready;
         const subscribe = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToU8(window.VAPID_PUBLIC_KEY) });
         let sub = await reg.pushManager.getSubscription();
         if (!sub) sub = await subscribe();
         try { await rpc('register_push', { p_sub: sub.toJSON() }); }
-        catch (e) { await sub.unsubscribe(); sub = await subscribe(); await rpc('register_push', { p_sub: sub.toJSON() }); }   // اشتراك قديم بمفتاح مختلف
-    } catch (e) { console.warn('push register failed:', e && e.message); }
+        catch (e) { await sub.unsubscribe(); sub = await subscribe(); await rpc('register_push', { p_sub: sub.toJSON() }); }
+    } catch (e) {
+        console.warn('push register failed:', e && e.name, e && e.message);
+        if (e && (e.name === 'AbortError' || /push service/i.test(String(e.message)))) pushProblem('المتصفح مش قادر يسجّل الإشعارات. لو بتستخدم Brave: الإعدادات ← الخصوصية ← فعّل "Use Google services for push messaging" وأعد فتح الموقع.');
+        else if (!(e && e.code === 'OFFLINE')) pushProblem('تعذّر تفعيل الإشعارات على الجهاز ده.');
+    }
 }
+function pushProblem(text) {
+    const host = document.getElementById('mainApp'); if (!host || document.getElementById('pushPrompt')) return;
+    const bar = document.createElement('div'); bar.id = 'pushPrompt'; bar.className = 'push-prompt';
+    const txt = document.createElement('span'); txt.textContent = text;
+    const no = document.createElement('button'); no.textContent = 'إغلاق'; no.onclick = () => bar.remove();
+    bar.append(txt, no);
+    host.insertBefore(bar, host.querySelector('.app-header') || host.firstChild);
+}
+window.pushStatus = async () => {
+    const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    const sub = reg && await reg.pushManager.getSubscription();
+    return { keySet: !!window.VAPID_PUBLIC_KEY, permission: window.Notification && Notification.permission, swRegistered: !!reg, subscribed: !!sub, installed: matchMedia('(display-mode: standalone)').matches };
+};
 function showPushPrompt() {
     if (!pushSupported() || Notification.permission !== 'default' || document.getElementById('pushPrompt')) return;
     const host = document.getElementById('mainApp'); if (!host) return;
