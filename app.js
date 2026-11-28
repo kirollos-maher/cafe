@@ -3659,11 +3659,27 @@ async function registerPush() {
         if (!sub) sub = await subscribe();
         try { await rpc('register_push', { p_sub: sub.toJSON() }); }
         catch (e) { await sub.unsubscribe(); sub = await subscribe(); await rpc('register_push', { p_sub: sub.toJSON() }); }
+        showPushTestBar(sub.endpoint);
     } catch (e) {
         console.warn('push register failed:', e && e.name, e && e.message);
         if (e && (e.name === 'AbortError' || /push service/i.test(String(e.message)))) pushProblem('المتصفح مش قادر يسجّل الإشعارات. لو بتستخدم Brave: الإعدادات ← الخصوصية ← فعّل "Use Google services for push messaging" وأعد فتح الموقع.');
         else if (!(e && e.code === 'OFFLINE')) pushProblem('تعذّر تفعيل الإشعارات على الجهاز ده.');
     }
+}
+function showPushTestBar(endpoint) {
+    if (localStorage.getItem('nizam_push_tested') || document.getElementById('pushPrompt')) return;
+    const host = document.getElementById('mainApp'); if (!host) return;
+    const bar = document.createElement('div'); bar.id = 'pushPrompt'; bar.className = 'push-prompt';
+    const txt = document.createElement('span'); txt.textContent = 'الإشعارات اتفعّلت على الجهاز ده. جرّب إشعار تجريبي (هيوصل بعد 8 ثواني — اقفل الشاشة أو اخرج من المتصفح).';
+    const go = document.createElement('button'); go.textContent = 'جرّب';
+    go.onclick = () => {
+        localStorage.setItem('nizam_push_tested', '1'); bar.remove();
+        showToast('هيوصلك إشعار بعد 8 ثواني — اقفل الشاشة دلوقتي', 'info');
+        setTimeout(() => { rpc('test_push', { p_endpoint: endpoint }).catch(e => console.warn('test_push failed:', e && e.message)); }, 8000);
+    };
+    const no = document.createElement('button'); no.textContent = 'إغلاق'; no.onclick = () => { localStorage.setItem('nizam_push_tested', '1'); bar.remove(); };
+    bar.append(txt, go, no);
+    host.insertBefore(bar, host.querySelector('.app-header') || host.firstChild);
 }
 function pushProblem(text) {
     const host = document.getElementById('mainApp'); if (!host || document.getElementById('pushPrompt')) return;
@@ -3716,6 +3732,7 @@ function applyPendingNav() {
         const m = e.data || {};
         if (m.type === 'nizam-push') {
             const d = m.data || {};
+            if (d.type === 'test') { showToast(d.title + ' — ' + d.body, 'info'); return; }
             ringOnce(d.type, { id: d.order_id, table_id: d.table_id, table_no: d.table, waiter_id: d.waiter_id });
             refreshAfterSync();
         } else if (m.type === 'nizam-open') handleNav(m.data);
