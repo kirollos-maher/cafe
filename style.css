@@ -2,33 +2,36 @@
    ROOT — DARK MODE (Default)
    ============================================================ */
 :root {
-    --primary: #E8B84B;
-    --primary-dark: #C99A2E;
-    --primary-light: #F5E6B8;
-    --primary-glow: rgba(232, 184, 75, 0.12);
+    --primary: #E5A91C;
+    --primary-dark: #C7931C;
+    --primary-light: #E6C84F;
+    --primary-glow: rgba(229, 169, 28, 0.12);
+    --on-primary: #111111;
     
-    --bg: #0F1113;
-    --bg-card: #181B1F;
-    --bg-input: #22262B;
-    --bg-hover: #22262B;
+    --bg: #0E0F11;
+    --bg-card: #16181C;
+    --bg-input: #1E2126;
+    --bg-hover: #2A2D36;
     --bg-overlay: rgba(0,0,0,0.7);
+    --bg-stat: #1F1F1F;
+    --dot: rgba(255,255,255,0.09);
     
-    --text-primary: #EEEEF0;
-    --text-secondary: #9AA0A8;
-    --text-muted: #6B7077;
+    --text-primary: #F5F5F5;
+    --text-secondary: #B3B3B3;
+    --text-muted: #6C727B;
     --text-white: #FFFFFF;
     
-    --success: #2D9B4E;
-    --success-bg: #1A3A28;
-    --danger: #E74C3C;
+    --success: #22C55E;
+    --success-bg: #14301F;
+    --danger: #EF4444;
     --danger-bg: #3A1A1A;
     --warning: #F59E0B;
     --warning-bg: #3A2A1A;
     --info: #3B82F6;
-    --info-bg: #1A2A3A;
+    --info-bg: #14233A;
     
-    --border: #22262B;
-    --border-light: #22262B;
+    --border: #1E2126;
+    --border-light: #1E2126;
     --shadow: none;
     --shadow-lg: 0 4px 16px rgba(0,0,0,0.16);
     --shadow-gold: none;
@@ -50,6 +53,8 @@
    LIGHT MODE
    ============================================================ */
 [data-theme="light"] {
+    --bg-stat: #FFFFFF;
+    --dot: transparent;
     --bg: #F7F5F0;
     --bg-card: #FFFFFF;
     --bg-input: #F0EDE8;
@@ -78,10 +83,10 @@
    THEME FROM LOGO
    ============================================================ */
 [data-logo-theme="true"] {
-    --primary: var(--logo-primary, #E8B84B);
-    --primary-dark: var(--logo-primary-dark, #C99A2E);
-    --primary-light: var(--logo-primary-light, #F5E6B8);
-    --primary-glow: var(--logo-primary-glow, rgba(232, 184, 75, 0.2));
+    --primary: var(--logo-primary, #E5A91C);
+    --primary-dark: var(--logo-primary-dark, #C7931C);
+    --primary-light: var(--logo-primary-light, #E6C84F);
+    --primary-glow: var(--logo-primary-glow, rgba(229, 169, 28, 0.2));
     --shadow-gold: none;
 }
 
@@ -103,7 +108,7 @@
 .badge-danger { background: #EF4444; color: #FFFFFF !important; border-color: #DC2626; }
 .badge-warning { background: #F59E0B; color: #1A1A2E !important; border-color: #D97706; }
 .badge-info { background: #3B82F6; color: #FFFFFF !important; border-color: #2563EB; }
-.badge-gold { background: var(--primary); color: var(--text-primary) !important; border-color: var(--primary-dark); }
+.badge-gold { background: var(--primary); color: var(--on-primary) !important; border-color: var(--primary-dark); }
 .badge-inactive { background: #6B7280; color: #FFFFFF !important; border-color: #4B5563; }
 .badge-purple { background: #8B5CF6; color: #FFFFFF !important; border-color: #7C3AED; }
 .badge-teal { background: #14B8A6; color: #FFFFFF !important; border-color: #0D9488; }
@@ -175,6 +180,8 @@
 body {
     font-family: var(--font);
     background: var(--bg);
+    background-image: radial-gradient(circle, var(--dot) 1.5px, transparent 1.5px);
+    background-size: 28px 28px;
     color: var(--text-primary);
     min-height: 100vh;
     padding-bottom: 80px;
@@ -282,7 +289,7 @@ body {
 
 .btn-primary {
     background: var(--primary);
-    color: var(--text-primary);
+    color: var(--on-primary);
     box-shadow: var(--shadow-gold);
 }
 .btn-primary:hover { 
@@ -295,7 +302,7 @@ body {
     border: 2px solid var(--primary);
     color: var(--primary);
 }
-.btn-outline:hover { background: var(--primary); color: var(--text-primary); }
+.btn-outline:hover { background: var(--primary); color: var(--on-primary); }
 
 .btn-ghost {
     background: transparent;
@@ -518,7 +525,7 @@ body {
     gap: 10px;
 }
 .stat-card {
-    background: var(--bg-card);
+    background: var(--bg-stat);
     border-radius: var(--radius-md);
     padding: 16px 18px;
     border: 1px solid var(--border-light);
@@ -689,7 +696,7 @@ body {
 }
 .customer-categories .btn.active {
     background: var(--primary);
-    color: var(--text-primary);
+    color: var(--on-primary);
     border-color: var(--primary);
 }
 
@@ -761,7 +768,7 @@ body {
     left: 50%;
     transform: translateX(-50%);
     background: var(--primary);
-    color: var(--text-primary);
+    color: var(--on-primary);
     padding: 12px 24px;
     border-radius: 50px;
     box-shadow: var(--shadow-gold);
@@ -983,7 +990,7 @@ body {
 
 .shift-history-page .filter-tabs .btn.active {
     background: var(--primary);
-    color: var(--text-primary);
+    color: var(--on-primary);
 }
 
 .shift-history-page .shift-card {
@@ -1139,7 +1146,7 @@ body {
     word-break: break-word;
 }
 .item-note-kitchen {
-    background: rgba(232, 184, 75, 0.12);
+    background: rgba(229, 169, 28, 0.12);
     border: 1px dashed var(--primary);
     border-radius: 6px;
     padding: 4px 8px;
