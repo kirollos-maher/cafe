@@ -1476,11 +1476,3 @@ body {
 .sync-banner.info { background: #2563EB; }
 .sync-banner button { background: rgba(255,255,255,0.18); border: 0; color: #fff; border-radius: 4px; padding: 2px 10px; font: inherit; cursor: pointer; }
 .app-header { top: var(--sync-h, 0px); }
-
-#readyStrip { margin-bottom: 14px; }
-.ready-card { background: var(--bg-card); border: 1px solid var(--border); border-inline-start: 4px solid var(--success); border-radius: var(--radius-md); padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
-.ready-card-title { font-weight: 800; }
-.ready-card-items { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
-.push-prompt { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg-card); border-bottom: 1px solid var(--border); font-size: 13px; }
-.push-prompt span { flex: 1; }
-.push-prompt button { background: var(--bg-input); border: 1px solid var(--border); color: var(--text-primary); border-radius: 6px; padding: 4px 12px; font: inherit; cursor: pointer; }
