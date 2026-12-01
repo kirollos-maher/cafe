@@ -961,10 +961,6 @@ function hasPermission(perm) {
     return currentUser.permissions && currentUser.permissions[perm] === true;
 }
 
-function canKitchen() {
-    return currentUser?.type === 'owner' || ['chef', 'admin'].includes(currentUser?.role);
-}
-
 function updateUIByPermissions() {
     const expenseBtn = document.getElementById('dashExpenseBtn');
     const closeShiftBtn = document.getElementById('dashCloseShiftBtn');
@@ -1395,8 +1391,7 @@ async function doLogin(pin, name) {
         document.getElementById('lockPinInput').value = '';
         document.getElementById('lockEmpPin').value = '';
         await enterMainApp();
-        ensureVapidKey().then(() => { registerPush(); showPushPrompt(); });
-        applyPendingNav();
+        registerPush(); showPushPrompt(); applyPendingNav();
     };
     try {
         const r = await rpc('app_login', { p_code: business.code, p_device: getDeviceId(), p_pin: pin, p_name: name });
@@ -2057,7 +2052,7 @@ async function loadActiveOrders() {
     orders = {};
     (data || []).forEach(order => {
         orders[order.id] = order;
-        {
+        if (!orderStatus[order.id]) {
             orderStatus[order.id] = order.status || 'pending';
         }
     });
@@ -2293,9 +2288,7 @@ async function viewKitchenOrder(orderId) {
     }
 
     let actionButtons = '';
-    if (!canKitchen()) {
-        actionButtons = '';
-    } else if (order.status === 'pending') {
+    if (order.status === 'pending') {
         actionButtons = `<button class="btn btn-primary btn-block" onclick="startPreparing('${safeId(orderId)}')"><i class="fa-solid fa-utensils"></i> ${t('start_preparing')}</button>`;
     } else if (order.status === 'preparing') {
         actionButtons = `<button class="btn btn-success btn-block" onclick="markAsReady('${safeId(orderId)}')"><i class="fa-solid fa-check"></i> ${t('ready_for_delivery')}</button>`;
@@ -2318,15 +2311,12 @@ async function viewKitchenOrder(orderId) {
 // ORDER WORKFLOW
 // ============================================================
 async function startPreparing(orderId) {
-    if (!canKitchen()) {
+    if (currentUser?.role !== 'chef' && currentUser?.type !== 'owner' && !hasPermission('orders')) {
         showToast(t('error_permission'), 'error');
         return;
     }
-    const cur = Object.values(orders).find(o => o.id === orderId)?.status;
-    if (cur && cur !== 'pending') { showToast('الطلب اتحرّك لحالة تانية', 'info'); await loadActiveOrders(); renderKitchenOrders(); renderTables(); closeSheet('kitchenOrderOverlay'); return; }
     try {
-        const { error: stErr } = await supabaseClient.from('orders').update({ status: 'preparing' }).eq('id', orderId);
-        if (stErr) { showToast(t('error_permission'), 'error'); return; }
+        await supabaseClient.from('orders').update({ status: 'preparing' }).eq('id', orderId);
         orderStatus[orderId] = 'preparing';
         showToast(t('preparing_started'), 'info');
         await loadActiveOrders();
@@ -2340,15 +2330,12 @@ async function startPreparing(orderId) {
 }
 
 async function markAsReady(orderId) {
-    if (!canKitchen()) {
+    if (currentUser?.role !== 'chef' && currentUser?.type !== 'owner' && !hasPermission('orders')) {
         showToast(t('error_permission'), 'error');
         return;
     }
-    const cur2 = Object.values(orders).find(o => o.id === orderId)?.status;
-    if (cur2 === 'ready') { showToast('الطلب جاهز بالفعل', 'info'); return; }
     try {
-        const { error: stErr2 } = await supabaseClient.from('orders').update({ status: 'ready' }).eq('id', orderId);
-        if (stErr2) { showToast(t('error_permission'), 'error'); return; }
+        await supabaseClient.from('orders').update({ status: 'ready' }).eq('id', orderId);
         orderStatus[orderId] = 'ready';
 
         const order = Object.values(orders).find(o => o.id === orderId);
@@ -2425,7 +2412,7 @@ function openTableSheet(tableId) {
         return;
     }
 
-    const status = activeOrder.status || orderStatus[activeOrder.id] || 'pending';
+    const status = orderStatus[activeOrder.id] || activeOrder.status || 'pending';
     const isReady = status === 'ready';
     const isPaid = status === 'paid';
 
@@ -2447,10 +2434,8 @@ function openTableSheet(tableId) {
         }
     } else if (isPaid) {
         actionButtons = `<button class="btn btn-success" style="flex:1;" disabled><i class="fa-solid fa-check"></i> ${t('paid')}</button>`;
-    } else if (isReady && !isPaid) {
-        actionButtons = `<button class="btn btn-success" style="flex:1;" disabled><i class="fa-solid fa-bell-concierge"></i> جاهز للتسليم — طاولة ${Number(table.number)}</button>`;
     } else if (!isReady && !isPaid) {
-        if (canKitchen()) {
+        if (currentUser?.role === 'chef' || currentUser?.type === 'owner' || hasPermission('orders')) {
             actionButtons = `<button class="btn btn-primary" style="flex:1;" onclick="startPreparing('${safeId(activeOrder.id)}')"><i class="fa-solid fa-utensils"></i> ${t('start_preparing')}</button>`;
         } else {
             actionButtons = `<button class="btn btn-ghost" style="flex:1;" disabled><i class="fa-solid fa-clock"></i> ${t('pending')}</button>`;
@@ -3643,71 +3628,30 @@ async function renderReadyStrip() {
 }
 
 // ---------- Web Push (بتوصل والتطبيق في الخلفية) ----------
-async function ensureVapidKey() {
-    // المفتاح العام بيتسحب من الداتابيز بعد دخول أي موظف أو مالك (ومتخزّن محلياً للشغل أوفلاين)
-    if (!window.VAPID_PUBLIC_KEY) window.VAPID_PUBLIC_KEY = localStorage.getItem('nizam_vapid') || '';
-    try {
-        const k = await rpc('get_vapid_key');
-        if (typeof k === 'string' && /^[A-Za-z0-9_-]{86,88}$/.test(k)) { window.VAPID_PUBLIC_KEY = k; localStorage.setItem('nizam_vapid', k); }
-    } catch (e) { /* أوفلاين أو لسه مش متسجّل: نستخدم المخزّن */ }
-    return window.VAPID_PUBLIC_KEY || '';
-}
-const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!window.VAPID_PUBLIC_KEY;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 function b64uToU8(s) { const b = (s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(b), c => c.charCodeAt(0)); }
-async function registerPush() {
-    if (!currentUser || currentUser.offline) return;
-    if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
-        pushProblem('المتصفح ده مش بيدعم الإشعارات الخارجية. على أيفون: ضيف الموقع للشاشة الرئيسية الأول.'); return;
-    }
-    if (!window.VAPID_PUBLIC_KEY) { if (currentUser.type === 'owner') pushProblem('الإشعارات الخارجية معطّلة: سجّل المفتاح العام في push_config باسم vapid_public_key'); return; }
-    if (Notification.permission === 'denied') { pushProblem('الإشعارات محظورة للموقع. فعّلها من إعدادات المتصفح (الموقع ← الإشعارات).'); return; }
-    if (Notification.permission !== 'granted') return;
+// مفتاح VAPID العام بيتسحب تلقائي من السيرفر (والسيرفر بيولّده أول مرة لوحده)
+async function ensureVapidKey() {
+    if (window.VAPID_PUBLIC_KEY) return true;
     try {
+        const r = await fetch(SUPABASE_URL + '/functions/v1/vapid-key', { headers: { apikey: SUPABASE_ANON_KEY } });
+        const j = await r.json();
+        if (j && j.publicKey) window.VAPID_PUBLIC_KEY = j.publicKey;
+    } catch (e) { console.warn('vapid key fetch failed:', e && e.message); }
+    return !!window.VAPID_PUBLIC_KEY;
+}
+async function registerPush() {
+    if (!pushSupported() || Notification.permission !== 'granted' || !currentUser || currentUser.offline) return;
+    try {
+        if (!(await ensureVapidKey())) return;
         const reg = await navigator.serviceWorker.ready;
         const subscribe = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToU8(window.VAPID_PUBLIC_KEY) });
         let sub = await reg.pushManager.getSubscription();
-        if (sub && sub.options && sub.options.applicationServerKey) {          // اشتراك قديم اتعمل بمفتاح VAPID مختلف = الإشعارات هتترفض
-            const want = b64uToU8(window.VAPID_PUBLIC_KEY), have = new Uint8Array(sub.options.applicationServerKey);
-            if (have.length !== want.length || have.some((v, i) => v !== want[i])) { await sub.unsubscribe(); sub = null; }
-        }
         if (!sub) sub = await subscribe();
         try { await rpc('register_push', { p_sub: sub.toJSON() }); }
-        catch (e) { await sub.unsubscribe(); sub = await subscribe(); await rpc('register_push', { p_sub: sub.toJSON() }); }
-        showPushTestBar(sub.endpoint);
-    } catch (e) {
-        console.warn('push register failed:', e && e.name, e && e.message);
-        if (e && (e.name === 'AbortError' || /push service/i.test(String(e.message)))) pushProblem('المتصفح مش قادر يسجّل الإشعارات. لو بتستخدم Brave: الإعدادات ← الخصوصية ← فعّل "Use Google services for push messaging" وأعد فتح الموقع.');
-        else if (!(e && e.code === 'OFFLINE')) pushProblem('تعذّر تفعيل الإشعارات على الجهاز ده.');
-    }
+        catch (e) { await sub.unsubscribe(); sub = await subscribe(); await rpc('register_push', { p_sub: sub.toJSON() }); }   // اشتراك قديم بمفتاح مختلف
+    } catch (e) { console.warn('push register failed:', e && e.message); }
 }
-function showPushTestBar(endpoint) {
-    if (localStorage.getItem('nizam_push_tested') || document.getElementById('pushPrompt')) return;
-    const host = document.getElementById('mainApp'); if (!host) return;
-    const bar = document.createElement('div'); bar.id = 'pushPrompt'; bar.className = 'push-prompt';
-    const txt = document.createElement('span'); txt.textContent = 'الإشعارات اتفعّلت على الجهاز ده. جرّب إشعار تجريبي (هيوصل بعد 8 ثواني — اقفل الشاشة أو اخرج من المتصفح).';
-    const go = document.createElement('button'); go.textContent = 'جرّب';
-    go.onclick = () => {
-        localStorage.setItem('nizam_push_tested', '1'); bar.remove();
-        showToast('هيوصلك إشعار بعد 8 ثواني — اقفل الشاشة دلوقتي', 'info');
-        setTimeout(() => { rpc('test_push', { p_endpoint: endpoint }).catch(e => console.warn('test_push failed:', e && e.message)); }, 8000);
-    };
-    const no = document.createElement('button'); no.textContent = 'إغلاق'; no.onclick = () => { localStorage.setItem('nizam_push_tested', '1'); bar.remove(); };
-    bar.append(txt, go, no);
-    host.insertBefore(bar, host.querySelector('.app-header') || host.firstChild);
-}
-function pushProblem(text) {
-    const host = document.getElementById('mainApp'); if (!host || document.getElementById('pushPrompt')) return;
-    const bar = document.createElement('div'); bar.id = 'pushPrompt'; bar.className = 'push-prompt';
-    const txt = document.createElement('span'); txt.textContent = text;
-    const no = document.createElement('button'); no.textContent = 'إغلاق'; no.onclick = () => bar.remove();
-    bar.append(txt, no);
-    host.insertBefore(bar, host.querySelector('.app-header') || host.firstChild);
-}
-window.pushStatus = async () => {
-    const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
-    const sub = reg && await reg.pushManager.getSubscription();
-    return { keySet: !!window.VAPID_PUBLIC_KEY, permission: window.Notification && Notification.permission, swRegistered: !!reg, subscribed: !!sub, installed: matchMedia('(display-mode: standalone)').matches };
-};
 function showPushPrompt() {
     if (!pushSupported() || Notification.permission !== 'default' || document.getElementById('pushPrompt')) return;
     const host = document.getElementById('mainApp'); if (!host) return;
@@ -3746,7 +3690,6 @@ function applyPendingNav() {
         const m = e.data || {};
         if (m.type === 'nizam-push') {
             const d = m.data || {};
-            if (d.type === 'test') { showToast(d.title + ' — ' + d.body, 'info'); return; }
             ringOnce(d.type, { id: d.order_id, table_id: d.table_id, table_no: d.table, waiter_id: d.waiter_id });
             refreshAfterSync();
         } else if (m.type === 'nizam-open') handleNav(m.data);
