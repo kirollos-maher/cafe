@@ -702,6 +702,7 @@ function openSheet(id) { document.getElementById(id).classList.add('show'); }
 function closeSheet(id) { document.getElementById(id).classList.remove('show'); }
 
 function navigateTo(viewId) {
+    if (viewId === 'view-qr' && !planHas('qr_ordering')) { showToast(PLAN_MSG.qr, 'error'); return; }
     if (currentUser && currentUser.type !== 'owner') {
         const perms = currentUser.permissions || {};
         const viewMap = {
@@ -996,7 +997,7 @@ function updateUIByPermissions() {
 
     const qrBtn = document.querySelector('[onclick*="view-qr"]');
     if (qrBtn) {
-        qrBtn.style.display = hasPermission('dashboard') ? 'flex' : 'none';
+        qrBtn.style.display = (hasPermission('dashboard') && planHas('qr_ordering')) ? 'flex' : 'none';
     }
 }
 
@@ -1294,7 +1295,7 @@ async function submitCustomerOrder() {
         showCustomerToast(t('order_created'));
         await loadCustomerData();
     } catch (e) {
-        errEl.textContent = String(e.message || '').includes('table_busy') ? 'الطاولة أصبحت مشغولة، اختر طاولة أخرى' : t('error_general');
+        const m = String(e.message || ''); errEl.textContent = m.includes('table_busy') ? 'الطاولة أصبحت مشغولة، اختر طاولة أخرى' : (m.includes('feature_disabled') ? PLAN_MSG.customer : t('error_general'));
         loadCustomerData();
     }
 }
@@ -1338,7 +1339,7 @@ async function handleActivateDevice() {
         deviceRecord = r;
         showToast(t('device_activated'), 'success');
         proceedToLock();
-    } catch (e) { console.warn('rpc failed:', e && e.code, e && e.message); errEl.textContent = t('error_connection'); }
+    } catch (e) { console.warn('rpc failed:', e && e.code, e && e.message); errEl.textContent = String(e && e.message || '').includes('device_limit') ? PLAN_MSG.devices : t('error_connection'); }
 }
 
 function proceedToLock() {
@@ -1390,8 +1391,9 @@ async function doLogin(pin, name) {
         OfflineSync.setContext({ bizId: business.id, user: currentUser, fees: { service: serviceFeePercent, vat: vatPercent } });
         document.getElementById('lockPinInput').value = '';
         document.getElementById('lockEmpPin').value = '';
+        await loadPlan(offline);
         await enterMainApp();
-        registerPush(); showPushPrompt(); applyPendingNav();
+        registerPush(); showPushPrompt(); applyPendingNav(); renderPlanBanner();
     };
     try {
         const r = await rpc('app_login', { p_code: business.code, p_device: getDeviceId(), p_pin: pin, p_name: name });
@@ -3238,7 +3240,7 @@ async function saveEmployee() {
         await loadEmployees();
         renderSettings();
     } catch (e) {
-        errEl.textContent = t('error_general');
+        errEl.textContent = String(e && e.message || '').includes('staff_limit') ? PLAN_MSG.staff : t('error_general');
     }
 }
 
@@ -3628,7 +3630,7 @@ async function renderReadyStrip() {
 }
 
 // ---------- Web Push (بتوصل والتطبيق في الخلفية) ----------
-const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && planHas('push');
 function b64uToU8(s) { const b = (s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(b), c => c.charCodeAt(0)); }
 // مفتاح VAPID العام بيتسحب تلقائي من السيرفر (والسيرفر بيولّده أول مرة لوحده)
 async function ensureVapidKey() {
@@ -3696,3 +3698,47 @@ function applyPendingNav() {
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && currentUser) refreshAfterSync(); });
 })();
+
+
+// ============================================================
+// PLAN — الباقة والصلاحيات المفتوحة (السيرفر هو اللي بيفرضها، هنا بس بنخفي ونوضّح)
+// ============================================================
+let currentPlan = null;   // { plan, features, max_devices, max_staff, expires_at } أو null = من غير قيود
+const PLAN_MSG = {
+    qr: 'الطلب بالـ QR مش متاح في باقتك الحالية — تواصل مع الإدارة للترقية',
+    devices: 'وصلت للحد الأقصى للأجهزة في باقتك — تواصل مع الإدارة للترقية',
+    staff: 'وصلت للحد الأقصى للموظفين في باقتك — تواصل مع الإدارة للترقية',
+    customer: 'الطلب من الموبايل غير متاح حالياً، من فضلك اطلب من الويتر'
+};
+function planHas(feature) {
+    return !currentPlan || !currentPlan.features || currentPlan.features[feature] !== false;
+}
+async function loadPlan(offline) {
+    const key = 'nizam_plan_' + (business && business.id);
+    if (!offline) {
+        try {
+            const p = await rpc('my_plan');
+            if (p && p.plan) { currentPlan = p; try { localStorage.setItem(key, JSON.stringify(p)); } catch (_) {} return; }
+        } catch (e) { console.warn('my_plan unavailable:', e && e.message); }
+    }
+    try { currentPlan = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { currentPlan = null; }
+}
+function renderPlanBanner() {
+    const old = document.getElementById('planBanner'); if (old) old.remove();
+    if (!currentPlan || !currentPlan.expires_at || !currentUser || currentUser.type !== 'owner') return;
+    const d = Math.ceil((new Date(currentPlan.expires_at) - Date.now()) / 864e5);
+    let msg = '';
+    if (d < 0) msg = 'الاشتراك انتهى — تواصل مع الإدارة للتجديد';
+    else if (currentPlan.plan === 'trial') msg = 'تجربة مجانية: باقي ' + d + ' يوم';
+    else if (d <= 7) msg = 'اشتراكك ينتهي خلال ' + d + ' يوم — جدّد لتفادي توقف الأجهزة';
+    if (!msg) return;
+    const host = document.getElementById('mainApp'); if (!host) return;
+    const bar = document.createElement('div'); bar.id = 'planBanner';
+    bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:#7A6330;color:#fff;font-size:13px;font-weight:700;';
+    const txt = document.createElement('span'); txt.textContent = msg;
+    const x = document.createElement('button'); x.textContent = 'تمام';
+    x.style.cssText = 'background:rgba(255,255,255,.2);color:#fff;border:none;border-radius:8px;padding:5px 12px;cursor:pointer;font-family:inherit;';
+    x.onclick = () => bar.remove();
+    bar.append(txt, x);
+    host.insertBefore(bar, host.querySelector('.app-header') || host.firstChild);
+}
