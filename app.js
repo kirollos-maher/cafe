@@ -1116,6 +1116,7 @@ async function loadCustomerData() {
         customerCategories = d.categories || [];
         loadFeesSettings();
         renderCustomerTables(d.tables || []);
+        await refreshCustomerOrder();
         renderCustomerCategories();
         renderCustomerItems();
         updateCustomerCartUI();
@@ -1285,17 +1286,21 @@ async function submitCustomerOrder() {
     if (!customerBusiness) { errEl.textContent = t('error_general'); return; }
     try {
         // السيرفر بيحسب الأسعار والإجمالي؛ بنبعت بس id + كمية + ملاحظة
-        await rpc('customer_order', {
-            p_biz: customerBusiness.id, p_table: tableId,
-            p_items: customerCart.map(i => ({ id: i.id, quantity: i.quantity, note: sanitizeNote(i.note) }))
-        });
+        const itemsArg = customerCart.map(i => ({ id: i.id, quantity: i.quantity, note: sanitizeNote(i.note) }));
+        const wasAdd = !!customerOpenOrder;
+        if (wasAdd) {
+            await rpc('customer_add_items', { p_biz: customerBusiness.id, p_order: customerOpenOrder.id, p_items: itemsArg });
+        } else {
+            const newId = await rpc('customer_order', { p_biz: customerBusiness.id, p_table: tableId, p_items: itemsArg });
+            if (newId) saveCustomerOrder(newId, tableId);
+        }
         customerCart = [];
         updateCustomerCartUI();
         closeSheet('customerCartOverlay');
-        showCustomerToast(t('order_created'));
+        showCustomerToast(wasAdd ? 'تمت إضافة الأصناف لطلبك' : t('order_created'));
         await loadCustomerData();
     } catch (e) {
-        const m = String(e.message || ''); errEl.textContent = m.includes('table_busy') ? 'الطاولة أصبحت مشغولة، اختر طاولة أخرى' : (m.includes('feature_disabled') ? PLAN_MSG.customer : t('error_general'));
+        const m = String(e.message || ''); errEl.textContent = m.includes('table_busy') ? 'الطاولة أصبحت مشغولة، اختر طاولة أخرى' : (m.includes('feature_disabled') ? PLAN_MSG.customer : (m.includes('order_closed') ? (clearCustomerOrder(), 'طلبك السابق اتقفل، اعمل طلب جديد') : t('error_general')));
         loadCustomerData();
     }
 }
@@ -1953,6 +1958,7 @@ function startAutoRefresh() {
             Object.values(orders).forEach(o => {
                 if (!(o.id in prev) && o.status === 'pending') ringOnce('new_order', o);
                 else if (prev[o.id] && prev[o.id] !== 'ready' && o.status === 'ready') ringOnce('order_ready', o);
+                else if (prev[o.id] && prev[o.id] !== 'pending' && o.status === 'pending') ringOnce('new_order', { ...o, addition: true });
             });
             await loadTables();
 
@@ -2281,7 +2287,7 @@ async function viewKitchenOrder(orderId) {
         itemsHtml = items.map(item =>
             `<div class="order-item" style="padding:8px 0;">
                                 <div>
-                                    <div class="item-name" style="font-size:16px;">${escapeHtml(item.menu_items?.name || t('default_item'))}</div>
+                                    <div class="item-name" style="font-size:16px;">${escapeHtml(item.menu_items?.name || t('default_item'))}${item.is_addition ? ' <span class="badge badge-gold">جديد</span>' : ''}</div>
                                     <div class="item-details" style="font-size:14px; color:var(--text-secondary);">${item.quantity} ×</div>
                                     ${item.notes ? `<div class="item-note-display item-note-kitchen">${escapeHtml(item.notes)}</div>` : ''}
                                 </div>
@@ -3593,14 +3599,14 @@ const NOTIFY_READY_ROLES = ['waiter'];         // مين يستلم إشعار "
 const _rung = new Set();
 function ringOnce(kind, o) {
     if (!currentUser || !o || !o.id) return;
-    const key = kind + ':' + o.id;
+    const key = kind + ':' + o.id + (o.addition ? ':add:' + Math.floor(Date.now() / 30000) : '');
     if (_rung.has(key)) return;                                   // الصفحة والـ push ممكن يبلّغوا عن نفس الطلب
     const role = currentUser.role;
     if (kind === 'new_order' && !NOTIFY_NEW_ORDER_ROLES.includes(role)) return;
     if (kind === 'order_ready' && !(NOTIFY_READY_ROLES.includes(role) && (!o.waiter_id || o.waiter_id === currentUser.id))) return;
     _rung.add(key);
     const n = o.table_no ?? getTableLabel(o.table_id);
-    if (kind === 'new_order') showRingNotification('طلب جديد!', 'طاولة ' + n + ' — جاهز للتحضير', 'new_order');
+    if (kind === 'new_order') showRingNotification(o.addition ? 'إضافة على طلب!' : 'طلب جديد!', 'طاولة ' + n + (o.addition ? ' — أصناف جديدة' : ' — جاهز للتحضير'), 'new_order');
     else showRingNotification('طلب جاهز للتسليم!', 'سلّم الطلب على طاولة ' + n, 'order_ready');
 }
 
@@ -3692,7 +3698,7 @@ function applyPendingNav() {
         const m = e.data || {};
         if (m.type === 'nizam-push') {
             const d = m.data || {};
-            ringOnce(d.type, { id: d.order_id, table_id: d.table_id, table_no: d.table, waiter_id: d.waiter_id });
+            ringOnce(d.type, { id: d.order_id, table_id: d.table_id, table_no: d.table, waiter_id: d.waiter_id, addition: !!d.addition });
             refreshAfterSync();
         } else if (m.type === 'nizam-open') handleNav(m.data);
     });
@@ -3741,4 +3747,51 @@ function renderPlanBanner() {
     x.onclick = () => bar.remove();
     bar.append(txt, x);
     host.insertBefore(bar, host.querySelector('.app-header') || host.firstChild);
+}
+
+
+// ============================================================
+// CUSTOMER — "أضف لطلبك": العميل يكمّل على نفس طلبه بعد ما يخلّص أكله
+// ============================================================
+let customerOpenOrder = null;   // { id, table_id } لو عنده طلب مفتوح
+const custKey = () => 'nizam_cust_order_' + (customerBusinessId || '');
+function saveCustomerOrder(id, tableId) { try { localStorage.setItem(custKey(), JSON.stringify({ id, tableId })); } catch (_) {} }
+function clearCustomerOrder() {
+    customerOpenOrder = null;
+    try { localStorage.removeItem(custKey()); } catch (_) {}
+    const b = document.getElementById('customerOrderBanner'); if (b) b.remove();
+    const sel = document.getElementById('customerTableSelect'); if (sel) sel.disabled = false;
+}
+async function refreshCustomerOrder() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(custKey()) || 'null'); } catch (_) {}
+    if (!saved || !safeId(saved.id)) { clearCustomerOrder(); return; }
+    let st;
+    try { st = await rpc('customer_order_status', { p_biz: customerBusinessId, p_order: saved.id }); }
+    catch (e) { return; }                                          // مفيش نت/الدالة مش موجودة: نسيب الوضع زي ما هو
+    if (!st || !st.can_add) { clearCustomerOrder(); return; }      // الطلب اتدفع أو اتقفل: العميل يبدأ طلب جديد
+    customerOpenOrder = { id: saved.id, table_id: st.table_id };
+
+    const sel = document.getElementById('customerTableSelect');    // الطاولة ثابتة على طلبه
+    sel.innerHTML = '';
+    const opt = document.createElement('option');
+    opt.value = safeId(st.table_id); opt.textContent = 'طاولة ' + Number(st.table);
+    sel.appendChild(opt); sel.value = opt.value; sel.disabled = true;
+
+    let bar = document.getElementById('customerOrderBanner');
+    if (!bar) {
+        bar = document.createElement('div'); bar.id = 'customerOrderBanner';
+        bar.style.cssText = 'background:var(--bg-input);border:2px solid var(--border);border-radius:var(--radius-sm);padding:12px 14px;margin-bottom:12px;font-size:14px;line-height:1.7;';
+        const anchor = sel.parentNode; anchor.parentNode.insertBefore(bar, anchor);
+    }
+    const label = { pending: 'تم استلام طلبك', preparing: 'طلبك قيد التحضير', ready: 'طلبك جاهز' }[st.status] || '';
+    bar.textContent = '';
+    const h = document.createElement('div'); h.style.fontWeight = '800'; h.textContent = label + ' — طاولة ' + Number(st.table);
+    const list = document.createElement('div'); list.style.cssText = 'color:var(--text-secondary);';
+    list.textContent = (st.items || []).map(i => Number(i.quantity) + ' × ' + String(i.name || '')).join('، ');
+    const hint = document.createElement('div'); hint.style.cssText = 'margin-top:6px;font-weight:700;';
+    hint.textContent = 'محتاج حاجة تانية؟ اختار أصناف وأضفها لنفس طلبك.';
+    bar.append(h, list, hint);
+
+    if (!window._custPoll) window._custPoll = setInterval(() => { if (!document.hidden && customerOpenOrder) refreshCustomerOrder(); }, 20000);
 }
