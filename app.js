@@ -2450,6 +2450,10 @@ function openTableSheet(tableId) {
         }
     }
 
+    if (!isPaid && hasPermission('create_orders')) {      // إضافة أصناف لنفس الطلب بدل ما نحاسب علطول
+        actionButtons = `<button class="btn btn-outline" style="flex:1;" onclick="openAddItemsSheet('${safeId(activeOrder.id)}','${safeId(tableId)}')"><i class="fa-solid fa-plus"></i> إضافة أصناف</button>` + actionButtons;
+    }
+
     const statusBadgeMap = {
         pending: 'badge-warning',
         preparing: 'badge-info',
@@ -2618,7 +2622,7 @@ async function loadOrderItems(orderId) {
     listEl.innerHTML = items.map(item =>
         `<div class="order-item">
                             <div>
-                                <div class="item-name">${escapeHtml(item.menu_items?.name || t('default_item'))}</div>
+                                <div class="item-name">${escapeHtml(item.menu_items?.name || t('default_item'))}${item.is_addition ? ' <span class="badge badge-gold">جديد</span>' : ''}</div>
                                 <div class="item-details">${item.quantity} × ${money(item.unit_price)}</div>
                                 ${item.notes ? `<div class="item-note-display">${escapeHtml(item.notes)}</div>` : ''}
                             </div>
@@ -3794,4 +3798,57 @@ async function refreshCustomerOrder() {
     bar.append(h, list, hint);
 
     if (!window._custPoll) window._custPoll = setInterval(() => { if (!document.hidden && customerOpenOrder) refreshCustomerOrder(); }, 20000);
+}
+
+
+// ============================================================
+// إضافة أصناف على طلب مفتوح (للعاملين اللي عندهم صلاحية create_orders)
+// ============================================================
+function openAddItemsSheet(orderId, tableId) {
+    if (!hasPermission('create_orders')) { showToast(t('error_permission'), 'error'); return; }
+    const table = tables.find(x => x.id === tableId);
+    document.getElementById('tableSheetTitle').textContent = 'إضافة أصناف — ' + t('table') + ' ' + (table ? Number(table.number) : '');
+    const body = document.getElementById('tableSheetBody');
+    body.innerHTML = `<div class="section-title">${t('menu')}</div>
+                        <div class="menu-quick-add" id="menuItemsForTable">
+                            ${menuItems.length === 0 ? '<div class="empty" style="padding:10px;">' + t('no_items') + '</div>' : ''}
+                        </div>
+                        <div id="tableOrderItems"></div>
+                        <div style="display:flex;gap:8px;margin-top:12px;">
+                            <button class="btn btn-primary" style="flex:1;" onclick="submitAddItems('${safeId(orderId)}')"><i class="fa-solid fa-check"></i> تأكيد الإضافة</button>
+                            <button class="btn btn-ghost" style="flex:1;" onclick="_orderItems = []; openTableSheet('${safeId(tableId)}')">${t('back')}</button>
+                        </div>
+                        <div class="error-text" id="tableSheetError"></div>`;
+    const box = document.getElementById('menuItemsForTable');
+    menuItems.forEach(item => {
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-outline btn-sm';
+        btn.textContent = item.name + ' ' + money(item.price);
+        btn.onclick = () => addItemToOrder(item);
+        box.appendChild(btn);
+    });
+    _orderItems = [];
+    renderTableOrderItems();
+}
+
+async function submitAddItems(orderId) {
+    const errEl = document.getElementById('tableSheetError');
+    if (_orderItems.length === 0) { errEl.textContent = t('error_no_items'); return; }
+    if (!navigator.onLine) { errEl.textContent = 'إضافة أصناف لطلب موجود محتاجة اتصال بالإنترنت'; return; }
+    try {
+        await rpc('staff_add_items', {
+            p_order: orderId,
+            p_items: _orderItems.map(i => ({ id: i.menu_item_id, quantity: i.quantity, note: sanitizeNote(i.note) }))
+        });
+        orderStatus[orderId] = 'pending';
+        _orderItems = [];
+        closeSheet('tableOverlay');
+        showToast('تمت إضافة الأصناف للطلب', 'success');
+        await loadActiveOrders();
+        renderTables(); renderKitchenOrders(); renderDashboard();
+    } catch (e) {
+        const m = String(e && e.message || '');
+        errEl.textContent = m.includes('order_closed') ? 'الطلب اتدفع أو اتلغى — افتح طلب جديد'
+            : (m.includes('forbidden') ? t('error_permission') : t('error_general'));
+    }
 }
