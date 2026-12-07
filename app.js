@@ -1185,7 +1185,7 @@ function renderCustomerItems(categoryId) {
                             <div class="item-price">${money(item.price)} ج.م</div>
                         </div>
                         <div class="item-actions">
-                            <button class="btn btn-primary btn-xs" onclick="addToCustomerCart('${safeId(item.id)}')"><i class="fa-solid fa-plus"></i></button>
+                            ${item.is_available === false ? NA_BADGE : `<button class="btn btn-primary btn-xs" onclick="addToCustomerCart('${safeId(item.id)}')"><i class="fa-solid fa-plus"></i></button>`}
                         </div>
                     </div>`;
     }).join('');
@@ -1196,7 +1196,7 @@ function renderCustomerItems(categoryId) {
 // ============================================================
 function addToCustomerCart(itemId) {
     const item = customerMenuItems.find(i => i.id === itemId);
-    if (!item) return;
+    if (!item || item.is_available === false) return;
     const existing = customerCart.find(i => i.id === itemId);
     if (existing) { existing.quantity += 1; } else { customerCart.push({ ...item, quantity: 1, note: '' }); }
     updateCustomerCartUI();
@@ -1307,7 +1307,7 @@ async function submitCustomerOrder() {
         showCustomerToast(wasAdd ? 'تمت إضافة الأصناف لطلبك' : t('order_created'));
         await loadCustomerData();
     } catch (e) {
-        const m = String(e.message || ''); errEl.textContent = m.includes('table_busy') ? 'الطاولة أصبحت مشغولة، اختر طاولة أخرى' : (m.includes('feature_disabled') ? PLAN_MSG.customer : (m.includes('order_closed') ? (clearCustomerOrder(), 'طلبك السابق اتقفل، اعمل طلب جديد') : t('error_general')));
+        const m = String(e.message || ''); errEl.textContent = m.includes('item_unavailable') ? 'في صنف في طلبك بقى غير متوفر، امسحه وحاول تاني' : m.includes('table_busy') ? 'الطاولة أصبحت مشغولة، اختر طاولة أخرى' : (m.includes('feature_disabled') ? PLAN_MSG.customer : (m.includes('order_closed') ? (clearCustomerOrder(), 'طلبك السابق اتقفل، اعمل طلب جديد') : t('error_general')));
         loadCustomerData();
     }
 }
@@ -1861,7 +1861,11 @@ async function viewShiftDetail(shiftId) {
         document.getElementById('detailTables').textContent = uniqueTables.size || 0;
         
         // المصروفات وصافي الربح
-        const moneyBox = document.getElementById('shiftDetailMoney');
+        let moneyBox = document.getElementById('shiftDetailMoney');
+        if (!moneyBox) {
+            moneyBox = document.createElement('div'); moneyBox.id = 'shiftDetailMoney';
+            document.getElementById('shiftDetailOrders').before(moneyBox);
+        }
         moneyBox.innerHTML = '';
         if (hasPermission('view_expenses') && safeId(shift.id)) {
             const { data: exps, error: expErr } = await supabaseClient.from('expenses').select('description, amount').eq('shift_id', shift.id);
@@ -2433,6 +2437,7 @@ function openTableSheet(tableId) {
                 const btn = document.createElement('button');
                 btn.className = 'btn btn-outline btn-sm';
                 btn.innerHTML = `${escapeHtml(item.name)} ${money(item.price)}`;
+            if (item.is_available === false) { btn.disabled = true; btn.style.opacity = '0.5'; btn.innerHTML += ' — غير متوفر'; }
                 btn.onclick = () => addItemToOrder(item);
                 menuContainer.appendChild(btn);
             });
@@ -2785,6 +2790,28 @@ async function confirmPaymentAndClose(orderId) {
 // ============================================================
 // MENU MANAGEMENT
 // ============================================================
+const NA_BADGE = '<span style="color:var(--danger);font-size:12px;font-weight:700;">غير متوفر</span>';
+function availabilityControl(item) {
+    const off = item.is_available === false;
+    if (!hasPermission('manage_menu')) return off ? NA_BADGE : '';
+    return `<button class="btn btn-xs ${off ? 'btn-danger' : 'btn-ghost'}" onclick="toggleAvailability('${safeId(item.id)}')">${off ? 'غير متوفر' : 'متوفر'}</button>`;
+}
+let togglingItem = false;
+async function toggleAvailability(id) {
+    if (togglingItem) return;
+    if (!hasPermission('manage_menu')) { showToast(t('error_permission'), 'error'); return; }
+    const item = menuItems.find(i => i.id === id);
+    if (!item || !requireOnline()) return;
+    togglingItem = true;
+    try {
+        const next = item.is_available === false;
+        const { data, error } = await supabaseClient.from('menu_items').update({ is_available: next }).eq('id', id).select('id');
+        if (error || !data || !data.length) { showToast(t('error_general'), 'error'); return; }
+        item.is_available = next;
+        renderMenuView(); renderMenuManagement();
+    } finally { togglingItem = false; }
+}
+
 function renderMenuView() {
     const el = document.getElementById('menuView');
     if (menuItems.length === 0) {
@@ -2803,7 +2830,8 @@ function renderMenuView() {
                                         <div style="font-weight:700;">${escapeHtml(item.name)}</div>
                                         ${item.description ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(item.description)}</div>` : ''}
                                     </div>
-                                    <div style="font-weight:700;color:var(--primary-dark);">${money(item.price)}</div>
+                                    ${availabilityControl(item)}
+<div style="font-weight:700;color:var(--primary-dark);">${money(item.price)}</div>
                                 </div>`;
         });
     } else {
@@ -2824,7 +2852,8 @@ function renderMenuView() {
                                                         <div style="font-weight:600;">${escapeHtml(item.name)}</div>
                                                         ${item.description ? `<div style="font-size:11px;color:var(--text-muted);">${escapeHtml(item.description)}</div>` : ''}
                                                     </div>
-                                                    <div style="font-weight:700;color:var(--primary-dark);">${money(item.price)}</div>
+                                                    ${availabilityControl(item)}
+<div style="font-weight:700;color:var(--primary-dark);">${money(item.price)}</div>
                                                 </div>`;
                                     }).join('')}
                                 </div>`;
@@ -2847,7 +2876,8 @@ function renderMenuManagement() {
                                 <div class="row-sub">${money(item.price)} ${cat ? '· ' + escapeHtml(cat.name) : ''} ${item.image_url ? '<i class="fa-solid fa-image"></i>' : ''}</div>
                             </div>
                             <div class="row-actions">
-                                <button class="btn btn-ghost btn-xs" onclick="editMenuItem('${safeId(item.id)}')"><i class="fa-solid fa-pen"></i></button>
+                                ${availabilityControl(item)}
+                <button class="btn btn-ghost btn-xs" onclick="editMenuItem('${safeId(item.id)}')"><i class="fa-solid fa-pen"></i></button>
                                 <button class="btn btn-danger btn-xs" onclick="deleteMenuItem('${safeId(item.id)}')"><i class="fa-solid fa-trash"></i></button>
                             </div>
                         </div>`;
@@ -3878,6 +3908,7 @@ function openAddItemsSheet(orderId, tableId) {
         const btn = document.createElement('button');
         btn.className = 'btn btn-outline btn-sm';
         btn.textContent = item.name + ' ' + money(item.price);
+        if (item.is_available === false) { btn.disabled = true; btn.style.opacity = '0.5'; btn.textContent += ' — غير متوفر'; }
         btn.onclick = () => addItemToOrder(item);
         box.appendChild(btn);
     });
