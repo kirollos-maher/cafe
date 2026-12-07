@@ -127,6 +127,7 @@ const translations = {
         'perm_settings': 'الإعدادات',
         'perm_create_orders': 'إنشاء طلبات',
         'perm_add_expense': 'إضافة مصروف',
+        'perm_delete_expense': 'مسح المصروف',
         'perm_close_shift': 'إقفال الشيفت',
         'perm_print_receipt': 'طباعة الفواتير',
         'perm_manage_menu': 'إدارة المنيو',
@@ -326,6 +327,7 @@ const translations = {
         'perm_settings': 'Settings',
         'perm_create_orders': 'Create Orders',
         'perm_add_expense': 'Add Expense',
+        'perm_delete_expense': 'Delete Expense',
         'perm_close_shift': 'Close Shift',
         'perm_print_receipt': 'Print Receipt',
         'perm_manage_menu': 'Manage Menu',
@@ -946,6 +948,11 @@ function hasPermission(perm) {
     if (!currentUser) return false;
     if (currentUser.type === 'owner') return true;
 
+    // صلاحيات الفلوس: اختيار الأونر هو اللي بيمشي مهما كان الدور
+    const own = currentUser.permissions || {};
+    if (perm === 'delete_expense') return own[perm] === true;
+    if (['add_expense', 'close_shift', 'view_revenue', 'view_expenses'].includes(perm) && typeof own[perm] === 'boolean') return own[perm];
+
     if (currentUser.role === 'chef') {
         const chefPerms = ['orders', 'kitchen'];
         return chefPerms.includes(perm);
@@ -1461,7 +1468,7 @@ async function enterMainApp() {
     if (currentUser.type === 'owner') {
         currentUser.permissions = {
             dashboard: true, tables: true, orders: true, menu: true, settings: true,
-            create_orders: true, add_expense: true, close_shift: true, print_receipt: true,
+            create_orders: true, add_expense: true, delete_expense: false, close_shift: true, print_receipt: true,
             manage_menu: true, view_revenue: true, view_expenses: true
         };
     }
@@ -1745,6 +1752,7 @@ async function openCloseShiftSheet() {
 // SHIFT HISTORY - سجل الشيفتات (صفحة منفصلة)
 // ============================================================
 async function renderShiftHistoryPage(filter = 'daily') {
+    if (!hasPermission('view_revenue')) { document.getElementById('shiftHistoryListPage').innerHTML = `<div class="empty">${t('error_permission')}</div>`; return; }
     const container = document.getElementById('shiftHistoryListPage');
     if (!container) return;
     
@@ -1790,8 +1798,9 @@ async function renderShiftHistoryPage(filter = 'daily') {
                     <span class="badge badge-gold">${new Date(shift.closed_at).toLocaleTimeString('ar-EG')}</span>
                 </div>
                 <div class="shift-card-stats">
-                    <span><span class="revenue">${money(shift.total_revenue || 0)}</span></span>
-                    <span>${money(shift.total_profit || 0)}</span>
+                    <span>${t('shift_revenue')}: <span class="revenue">${money(shift.total_revenue || 0)}</span></span>
+                    ${hasPermission('view_expenses') ? `<span>${t('shift_expenses')}: ${money(shift.total_expenses || 0)}</span>
+                    <span>${t('shift_profit')}: ${money(shift.total_profit || 0)}</span>` : ''}
                     <span>${escapeHtml(shift.closed_by || 'نظام')}</span>
                 </div>
             </div>
@@ -1815,6 +1824,7 @@ function filterShiftHistory(filter) {
 // SHIFT DETAIL - تفاصيل الشيفت
 // ============================================================
 async function viewShiftDetail(shiftId) {
+    if (!hasPermission('view_revenue')) { showToast(t('error_permission'), 'error'); return; }
     if (!supabaseClient || !business) return;
     
     try {
@@ -1850,6 +1860,19 @@ async function viewShiftDetail(shiftId) {
         const uniqueTables = new Set(ordersData?.map(o => o.table_id) || []);
         document.getElementById('detailTables').textContent = uniqueTables.size || 0;
         
+        // المصروفات وصافي الربح
+        const moneyBox = document.getElementById('shiftDetailMoney');
+        moneyBox.innerHTML = '';
+        if (hasPermission('view_expenses') && safeId(shift.id)) {
+            const { data: exps, error: expErr } = await supabaseClient.from('expenses').select('description, amount').eq('shift_id', shift.id);
+            const row = (title, val, color) => `<div class="list-row"><div class="row-title">${title}</div><div class="row-value mono" style="color:${color};">${money(val)}</div></div>`;
+            moneyBox.innerHTML = `<div class="card">
+                ${row(t('shift_expenses'), Number(shift.total_expenses) || 0, 'var(--danger)')}
+                ${row(t('shift_profit'), Number(shift.total_profit) || 0, Number(shift.total_profit) < 0 ? 'var(--danger)' : 'var(--success)')}
+                ${expErr ? '' : (exps || []).map(e => row('• ' + escapeHtml(e.description || '-'), Number(e.amount) || 0, 'inherit')).join('')}
+            </div>`;
+        }
+
         // عرض الطلبات
         const ordersContainer = document.getElementById('shiftDetailOrders');
         
@@ -2134,6 +2157,7 @@ async function renderDashboard() {
                     <div class="list-row">
                         <div class="row-title">${escapeHtml(e.description || '-')}</div>
                         <div class="row-value mono" style="color:var(--danger);">${money(Number(e.amount) || 0)}</div>
+                        ${hasPermission('delete_expense') && e.id ? `<button class="btn btn-ghost" aria-label="delete" onclick="deleteExpense('${safeId(e.id)}')"><i class="fa-solid fa-trash" style="color:var(--danger);"></i></button>` : ''}
                     </div>
                 `).join('')
                 : `<div class="empty" style="padding:12px;">${t('no_expenses')}</div>`;
@@ -2202,7 +2226,7 @@ async function renderTables() {
                 `<span class="table-badge ${finalStatus === 'ready_to_serve' ? 'badge-ready-table' : ''}">${s.label}</span>` :
                 '';
 
-            card.innerHTML = `${badge}<div class="table-num">${table.number}</div><div class="table-status">${s.label}</div><div class="table-capacity">${table.capacity || 4} ${t('persons')}</div>`;
+            card.innerHTML = `${badge}<div class="table-num">${escapeHtml(table.number)}</div><div class="table-status">${s.label}</div><div class="table-capacity">${table.capacity || 4} ${t('persons')}</div>`;
             grid.appendChild(card);
         } catch (error) {
             console.error('Error rendering table:', error);
@@ -3054,7 +3078,33 @@ function openExpenseSheet() {
     openSheet('expenseOverlay');
 }
 
+let savingExpense = false;
 async function saveExpense() {
+    if (savingExpense) return;
+    if (!hasPermission('add_expense')) { showToast(t('error_permission'), 'error'); return; }
+    const btn = document.getElementById('saveExpenseBtn');
+    savingExpense = true; btn.disabled = true;
+    try { await doSaveExpense(); }
+    finally { savingExpense = false; btn.disabled = false; }
+}
+
+let deletingExpense = false;
+async function deleteExpense(id) {
+    if (deletingExpense) return;
+    if (!hasPermission('delete_expense')) { showToast(t('error_permission'), 'error'); return; }
+    if (!requireOnline() || !currentShift) return;
+    if (!confirm(currentLang_isEn() ? 'Delete this expense?' : 'متأكد إنك عايز تمسح المصروف ده؟')) return;
+    deletingExpense = true;
+    try {
+        const { data, error } = await supabaseClient.from('expenses').delete()
+            .eq('id', id).eq('shift_id', currentShift.id).select();
+        if (error || !data || !data.length) { showToast(t('error_general'), 'error'); return; }
+        await renderDashboard();
+    } finally { deletingExpense = false; }
+}
+function currentLang_isEn() { return document.documentElement.lang === 'en'; }
+
+async function doSaveExpense() {
     const description = document.getElementById('expenseDesc').value.trim();
     const amount = parseFloat(document.getElementById('expenseAmount').value);
     const errEl = document.getElementById('expenseError');
@@ -3139,22 +3189,22 @@ function setDefaultPermissions(role) {
     const defaults = {
         waiter: {
             dashboard: false, tables: true, orders: false, menu: false, settings: false,
-            create_orders: true, add_expense: false, close_shift: false, print_receipt: true,
+            create_orders: true, add_expense: false, delete_expense: false, close_shift: false, print_receipt: true,
             manage_menu: false, view_revenue: false, view_expenses: false
         },
         chef: {
             dashboard: false, tables: false, orders: true, menu: false, settings: false,
-            create_orders: false, add_expense: false, close_shift: false, print_receipt: false,
+            create_orders: false, add_expense: false, delete_expense: false, close_shift: false, print_receipt: false,
             manage_menu: false, view_revenue: false, view_expenses: false
         },
         cashier: {
             dashboard: true, tables: true, orders: true, menu: false, settings: false,
-            create_orders: true, add_expense: true, close_shift: true, print_receipt: true,
+            create_orders: true, add_expense: true, delete_expense: false, close_shift: true, print_receipt: true,
             manage_menu: false, view_revenue: true, view_expenses: true
         },
         admin: {
             dashboard: true, tables: true, orders: true, menu: true, settings: true,
-            create_orders: true, add_expense: true, close_shift: true, print_receipt: true,
+            create_orders: true, add_expense: true, delete_expense: false, close_shift: true, print_receipt: true,
             manage_menu: true, view_revenue: true, view_expenses: true
         }
     };
@@ -3167,6 +3217,7 @@ function setDefaultPermissions(role) {
     document.getElementById('permSettings').checked = perms.settings;
     document.getElementById('permCreateOrders').checked = perms.create_orders;
     document.getElementById('permAddExpense').checked = perms.add_expense;
+    document.getElementById('permDeleteExpense').checked = perms.delete_expense === true;
     document.getElementById('permCloseShift').checked = perms.close_shift;
     document.getElementById('permPrintReceipt').checked = perms.print_receipt;
     document.getElementById('permManageMenu').checked = perms.manage_menu;
@@ -3205,6 +3256,7 @@ function editEmployee(empId) {
     document.getElementById('permSettings').checked = perms.settings === true;
     document.getElementById('permCreateOrders').checked = perms.create_orders !== false;
     document.getElementById('permAddExpense').checked = perms.add_expense === true;
+    document.getElementById('permDeleteExpense').checked = perms.delete_expense === true;
     document.getElementById('permCloseShift').checked = perms.close_shift === true;
     document.getElementById('permPrintReceipt').checked = perms.print_receipt !== false;
     document.getElementById('permManageMenu').checked = perms.manage_menu === true;
@@ -3232,6 +3284,7 @@ async function saveEmployee() {
         settings: document.getElementById('permSettings').checked,
         create_orders: document.getElementById('permCreateOrders').checked,
         add_expense: document.getElementById('permAddExpense').checked,
+        delete_expense: document.getElementById('permDeleteExpense').checked,
         close_shift: document.getElementById('permCloseShift').checked,
         print_receipt: document.getElementById('permPrintReceipt').checked,
         manage_menu: document.getElementById('permManageMenu').checked,
@@ -3384,6 +3437,7 @@ function renderSettingsEmployees() {
 // SHIFT HISTORY (في الإعدادات)
 // ============================================================
 function renderShiftHistory() {
+    if (!hasPermission('view_revenue')) { const box = document.getElementById('settingsShiftHistory'); if (box) box.innerHTML = ''; return; }
     const el = document.getElementById('settingsShiftHistory');
     if (!el) return;
 
