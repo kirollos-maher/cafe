@@ -718,7 +718,7 @@ function navigateTo(viewId) {
             'view-shift-detail': 'dashboard'
         };
         const permKey = viewMap[viewId];
-        if (permKey && !perms[permKey] && viewId !== 'view-qr' && viewId !== 'view-shift-history' && viewId !== 'view-shift-detail') {
+        if (permKey && !hasPermission(permKey) && viewId !== 'view-qr' && viewId !== 'view-shift-history' && viewId !== 'view-shift-detail') {
             showToast(t('error_permission'), 'error');
             return;
         }
@@ -951,7 +951,7 @@ function hasPermission(perm) {
     // صلاحيات الفلوس: اختيار الأونر هو اللي بيمشي مهما كان الدور
     const own = currentUser.permissions || {};
     if (perm === 'delete_expense') return own[perm] === true;
-    if (['add_expense', 'close_shift', 'view_revenue', 'view_expenses'].includes(perm) && typeof own[perm] === 'boolean') return own[perm];
+    if (typeof own[perm] === 'boolean') return own[perm];
 
     if (currentUser.role === 'chef') {
         const chefPerms = ['orders', 'kitchen'];
@@ -1022,7 +1022,50 @@ async function openNewShift() {
 // ============================================================
 // SHIFT INDICATOR
 // ============================================================
+// ---------- وردية الموظف (متاحة لكل الموظفين) ----------
+function ensureWardiyaButton() {
+    let b = document.getElementById('wardiyaBtn');
+    if (!b) {
+        const anchor = document.getElementById('shiftIndicator');
+        if (!anchor) return;
+        b = document.createElement('button');
+        b.id = 'wardiyaBtn'; b.className = 'btn btn-ghost btn-xs'; b.textContent = 'ورديتي';
+        b.onclick = handleWardiya; anchor.after(b);
+    }
+    b.style.display = currentUser && currentUser.type !== 'owner' ? '' : 'none';
+}
+function askCash(msg) {
+    const v = prompt(msg);
+    if (v === null) return null;
+    const n = Number(v.trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    if (v.trim() === '' || !Number.isFinite(n) || n < 0) { showToast('اكتب مبلغ صحيح', 'error'); return null; }
+    return n;
+}
+let wardiyaBusy = false;
+async function handleWardiya() {
+    if (wardiyaBusy || !requireOnline()) return;
+    wardiyaBusy = true;
+    try {
+        const open = await rpc('my_wardiya');
+        if (!open) {
+            const cash = askCash('بدء الوردية: الكاش اللي استلمته في العهدة كام؟ (اكتب 0 لو مفيش)');
+            if (cash === null) return;
+            await rpc('open_wardiya', { p_cash: cash });
+            showToast('ورديتك بدأت', 'success');
+        } else {
+            const cash = askCash('قفل الوردية: عدّ الكاش اللي معاك واكتب المبلغ');
+            if (cash === null || !confirm('تأكيد قفل ورديتك بمبلغ ' + money(cash) + '؟')) return;
+            const r = await rpc('close_wardiya', { p_counted: cash });
+            const d = Number(r.difference);
+            alert('المفروض: ' + money(r.expected) + '\nالمعدود: ' + money(cash) + '\n' + (d === 0 ? 'مظبوط' : (d < 0 ? 'عجز: ' : 'زيادة: ') + money(Math.abs(d))));
+        }
+    } catch (e) {
+        showToast(String(e.message || '').includes('no_day') ? 'مفيش شيفت يوم مفتوح' : t('error_general'), 'error');
+    } finally { wardiyaBusy = false; }
+}
+
 function updateShiftIndicator() {
+    ensureWardiyaButton();
     const indicator = document.getElementById('shiftIndicator');
     const label = document.getElementById('shiftStatusLabel');
     const closeShiftBtn = document.getElementById('dashCloseShiftBtn');
@@ -1605,6 +1648,12 @@ async function closeShift() {
     }
 
     try {
+        const { data: openStaff } = await supabaseClient.from('staff_shifts').select('employee_name').eq('shift_id', currentShift.id).is('closed_at', null);
+        if (openStaff && openStaff.length) {
+            const names = openStaff.map(w => w.employee_name).join('، ');
+            if (!confirm('ورديات لسه مفتوحة: ' + names + '\n\nخد بالك إن الورديات المفتوحة بتتقفل من غير جرد، فممكن موظف يقفل اليوم قبل ما زميله (أو هو نفسه) يعدّ الكاش، والعجز ميظهرش.\n\nتقفل اليوم برضه؟')) return null;
+        }
+
         const { data: completedOrders, error: ordersError } = await supabaseClient
             .from('orders')
             .select('total')
@@ -1876,6 +1925,13 @@ async function viewShiftDetail(shiftId) {
                 ${expErr ? '' : (exps || []).map(e => row('• ' + escapeHtml(e.description || '-'), Number(e.amount) || 0, 'inherit')).join('')}
             </div>`;
         }
+
+        const { data: wards } = await supabaseClient.from('staff_shifts').select('*').eq('shift_id', shift.id).order('opened_at');
+        (wards || []).forEach(w => {
+            const d = Number(w.difference);
+            const res = w.counted_cash === null ? 'من غير جرد' : d === 0 ? 'مظبوط' : (d < 0 ? 'عجز ' : 'زيادة ') + money(Math.abs(d));
+            moneyBox.insertAdjacentHTML('beforeend', `<div class="list-row"><div class="row-title">وردية ${escapeHtml(w.employee_name)}</div><div class="row-value">${res}</div></div>`);
+        });
 
         // عرض الطلبات
         const ordersContainer = document.getElementById('shiftDetailOrders');
