@@ -2178,7 +2178,7 @@ async function renderDashboard() {
 
         const { data: expenses, error: expensesError } = await supabaseClient
             .from('expenses')
-            .select('description, amount, created_at')
+            .select('id, description, amount, created_at')
             .eq('shift_id', currentShift.id)
             .order('created_at', { ascending: false });
 
