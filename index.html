@@ -112,7 +112,7 @@
                             <i class="fa-solid fa-clock-rotate-left"></i> <span data-i18n="shift_history">سجل الشيفتات</span>
                         </button>
                         <button class="dropdown-item" id="rsvMenuItem" style="display:none;" onclick="navigateTo('view-reservations'); closeHamburgerMenu();">
-                            <i class="fa-solid fa-calendar-check"></i> <span>الحجوزات</span> <span class="rsv-badge" id="rsvBadge" hidden>0</span>
+                            <i class="fa-solid fa-calendar-check"></i> <span data-i18n="rsv_title">الحجوزات</span> <span class="rsv-badge" id="rsvBadge" hidden>0</span>
                         </button>
                         <div class="dropdown-divider"></div>
                         <button class="dropdown-item" onclick="navigateTo('view-settings'); closeHamburgerMenu();">
@@ -172,7 +172,8 @@
 
         <!-- RESERVATIONS -->
         <div class="view" id="view-reservations">
-            <div class="section-title">الحجوزات</div>
+            <div class="section-title" data-i18n="rsv_title">الحجوزات</div>
+            <div id="rsvToolbar" class="rsv-toolbar"></div>
             <div class="filter-tabs rsv-tabs" id="rsvTabs"></div>
             <div id="rsvList"></div>
         </div>
@@ -463,6 +464,7 @@
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permManageMenu"> <span data-i18n="perm_manage_menu">إدارة المنيو</span></label>
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permViewRevenue"> <span data-i18n="perm_view_revenue">مشاهدة الإيراد</span></label>
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permViewExpenses"> <span data-i18n="perm_view_expenses">مشاهدة المصروفات</span></label>
+                <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permAddReservation"> <span data-i18n="perm_add_reservation">إضافة حجز يدوي</span></label>
             </div>
 
             <button class="btn btn-primary btn-block" id="saveEmployeeBtn"><span data-i18n="save">حفظ</span></button>
@@ -534,11 +536,11 @@
             <input type="hidden" id="editTableId">
             <div class="field"><label data-i18n="table_number">رقم الطاولة</label><input type="number" id="editTableNumber" class="mono" min="1" placeholder="1"></div>
             <div class="field"><label data-i18n="capacity">السعة (أشخاص)</label><input type="number" id="editTableCapacity" class="mono" min="1" placeholder="4"></div>
-            <div class="field"><label>المنطقة / Zone (للحجز الأونلاين)</label><input type="text" id="editTableArea" maxlength="40" list="tableZonesList" placeholder="مثال: داخلي"><datalist id="tableZonesList"></datalist></div>
-            <div class="field"><label class="rsv-check"><input type="checkbox" id="editTableBookable" checked> <span>متاحة للحجز الأونلاين</span></label></div>
-            <div class="field"><label>صورة الترابيزة (بتظهر للعميل في صفحة الحجز)</label>
+            <div class="field"><label data-i18n="rsv_tbl_zone">المنطقة / Zone (للحجز الأونلاين)</label><input type="text" id="editTableArea" maxlength="40" list="tableZonesList" placeholder="مثال: داخلي"><datalist id="tableZonesList"></datalist></div>
+            <div class="field"><label class="rsv-check"><input type="checkbox" id="editTableBookable" checked> <span data-i18n="rsv_tbl_bookable">متاحة للحجز الأونلاين</span></label></div>
+            <div class="field"><label data-i18n="rsv_tbl_photo">صورة الترابيزة (بتظهر للعميل في صفحة الحجز)</label>
                 <input type="file" id="editTablePhoto" accept="image/png,image/jpeg,image/webp">
-                <div class="rsv-photo-row"><img id="editTablePhotoPreview" alt="" hidden><button type="button" class="btn btn-ghost btn-xs" id="editTablePhotoRemove" hidden>حذف الصورة</button></div>
+                <div class="rsv-photo-row"><img id="editTablePhotoPreview" alt="" hidden><button type="button" class="btn btn-ghost btn-xs" id="editTablePhotoRemove" hidden data-i18n="rsv_tbl_photo_rm">حذف الصورة</button></div>
             </div>
             <div class="field"><label data-i18n="status">الحالة</label>
                 <select id="editTableStatus">
@@ -566,8 +568,17 @@
     <div class="overlay" id="rsvSettingsOverlay">
         <div class="sheet">
             <div class="sheet-handle"></div>
-            <div class="sheet-title"><span>إعدادات الحجز</span><button class="close-x" onclick="closeSheet('rsvSettingsOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
+            <div class="sheet-title"><span data-i18n="rsv_set_title">إعدادات الحجز</span><button class="close-x" onclick="closeSheet('rsvSettingsOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
             <div id="rsvSettingsBody"></div>
+        </div>
+    </div>
+
+    <!-- Manual Reservation Sheet -->
+    <div class="overlay" id="rsvManualOverlay">
+        <div class="sheet">
+            <div class="sheet-handle"></div>
+            <div class="sheet-title"><span data-i18n="rsv_m_title">حجز يدوي</span><button class="close-x" onclick="closeSheet('rsvManualOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
+            <div id="rsvManualBody"></div>
         </div>
     </div>
 
