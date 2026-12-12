@@ -1498,6 +1498,8 @@ input[type="checkbox"][id^="perm"] { width: 20px !important; height: 20px; flex:
 #rsvTablesBar:empty { display: none; }
 .rsv-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 13px; cursor: pointer; }
 .rsv-bar b { color: var(--primary); }
+.rsv-toolbar:empty { display: none; }
+.rsv-toolbar { margin-bottom: 10px; }
 .rsv-tabs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 10px; }
 .rsv-tabs .btn { white-space: nowrap; background: var(--bg-input); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 20px; padding: 6px 14px; font-size: 13px; }
 .rsv-tabs .btn.active { background: var(--primary); color: var(--on-primary, #1A1A1A); border-color: var(--primary); }
