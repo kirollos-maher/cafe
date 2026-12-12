@@ -1487,3 +1487,45 @@ body {
 label:has(> input[id^="perm"]) { justify-content: flex-start; gap: 12px !important; padding: 10px 12px; margin: 0 0 6px; border: 1px solid rgba(128,128,128,.25); border-radius: 10px; }
 label:has(> input[id^="perm"]) > span { flex: 1; text-align: start; }
 input[type="checkbox"][id^="perm"] { width: 20px !important; height: 20px; flex: 0 0 20px; margin: 0; padding: 0; }
+
+/* ============================================================
+   RESERVATIONS
+   ============================================================ */
+.rsv-badge { background: var(--danger); color: #fff; border-radius: 10px; padding: 0 7px; font-size: 11px; font-weight: 700; margin-inline-start: 6px; }
+.rsv-check { display: flex !important; align-items: center; gap: 8px; cursor: pointer; }
+.rsv-photo-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.rsv-photo-row img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
+#rsvTablesBar:empty { display: none; }
+.rsv-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 13px; cursor: pointer; }
+.rsv-bar b { color: var(--primary); }
+.rsv-tabs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 10px; }
+.rsv-tabs .btn { white-space: nowrap; background: var(--bg-input); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 20px; padding: 6px 14px; font-size: 13px; }
+.rsv-tabs .btn.active { background: var(--primary); color: var(--on-primary, #1A1A1A); border-color: var(--primary); }
+.rsv-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+.rsv-card .rsv-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rsv-card .rsv-name { font-weight: 700; font-size: 15px; }
+.rsv-card .rsv-meta { color: var(--text-secondary); font-size: 13px; margin-top: 4px; line-height: 1.7; }
+.rsv-card .rsv-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.rsv-hint { color: var(--text-muted); font-size: 12px; margin-top: 4px; }
+/* علامة الحجز فوق الترابيزة */
+.rsv-marker { position: absolute; top: -9px; inset-inline-start: 6px; z-index: 2; background: var(--primary); color: var(--on-primary, #1A1A1A); border: 0; border-radius: 12px; padding: 2px 8px; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.rsv-marker.late { background: var(--danger); color: #fff; animation: rsvPulse 1.2s infinite; }
+.rsv-marker.seated { background: var(--success); color: #fff; }
+@keyframes rsvPulse { 50% { transform: scale(1.08); } }
+/* Popup قابل للتحريك */
+#rsvPopup { position: fixed; z-index: 3000; width: min(320px, calc(100vw - 16px)); background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--primary); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.5); display: none; }
+#rsvPopup.show { display: block; }
+#rsvPopup .rsv-pop-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; cursor: grab; touch-action: none; user-select: none; background: var(--bg-input); border-radius: 14px 14px 0 0; font-weight: 700; }
+#rsvPopup .rsv-pop-body { padding: 10px 12px; max-height: 60vh; overflow: auto; }
+#rsvPopup .rsv-pop-item + .rsv-pop-item { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
+/* بوستر الـ QR */
+#rsvPoster { display: none; }
+@media print {
+    body.printing-rsv > *:not(#rsvPoster) { display: none !important; }
+    body.printing-rsv #rsvPoster { display: block !important; position: static; }
+    #rsvPoster .rsv-poster-in { text-align: center; padding: 40px 20px; color: #000; font-family: 'Cairo', sans-serif; }
+    #rsvPoster h1 { font-size: 34px; margin: 0 0 6px; }
+    #rsvPoster p { font-size: 20px; margin: 0 0 20px; }
+    #rsvPoster img { width: 360px; height: 360px; }
+    #rsvPoster .rsv-poster-link { direction: ltr; font-size: 14px; margin-top: 16px; word-break: break-all; }
+}
