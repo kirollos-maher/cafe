@@ -459,6 +459,7 @@ function applyTranslations() {
     renderMenuView();
     renderSettings();
     updateShiftIndicator();
+    renderReservationsView(); updateRsvBadge(); if (rsvPopupTable) renderRsvPopup();
 }
 
 // ============================================================
@@ -590,6 +591,7 @@ function saveLogo() {
     reader.onload = function(event) {
         businessLogo = event.target.result;
         localStorage.setItem('platepro_logo', businessLogo);
+        rsvSyncLogo(businessLogo);
         updateLogoUI();
         closeSheet('settingsLogoOverlay');
         showToast(t('logo_saved'), 'success');
@@ -605,6 +607,7 @@ function removeLogo() {
     if (!confirm(t('remove_logo') + '؟')) return;
     businessLogo = null;
     localStorage.removeItem('platepro_logo');
+    rsvSyncLogo(null);
     updateLogoUI();
     document.getElementById('logoPreview').style.display = 'none';
     document.getElementById('removeLogoBtn').style.display = 'none';
@@ -1104,19 +1107,20 @@ function updateShiftIndicator() {
 // ============================================================
 // QR CODE
 // ============================================================
-function generateQRCodePage() {
+async function generateQRCodePage() {
     if (!business) {
         showToast('لا يوجد نشاط تجاري', 'error');
         return;
     }
-    const bizId = business.id;
+    let slug = '';
+    try { slug = await rpc('public_slug'); } catch (e) { /* أوفلاين */ }
+    if (!/^[a-z0-9][a-z0-9-]{3,40}$/.test(slug || '')) { showToast(t('error_general'), 'error'); return; }
     const baseUrl = window.location.origin + window.location.pathname;
-    const customerUrl = baseUrl + '?customer=true&biz=' + bizId;
+    const customerUrl = baseUrl + '?customer=true&m=' + encodeURIComponent(slug);
     const qrApiUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=' + encodeURIComponent(customerUrl);
     document.getElementById('qrCodeImagePage').src = qrApiUrl;
     qrGenerated = true;
     localStorage.setItem('platepro_customer_url', customerUrl);
-    localStorage.setItem('platepro_business_id', bizId);
     showToast(t('qr_generated'), 'success');
 }
 
@@ -1153,17 +1157,20 @@ function initCustomerPage() {
 }
 
 async function loadCustomerData() {
-    const bizId = new URLSearchParams(window.location.search).get('biz');
+    const qp = new URLSearchParams(window.location.search);
+    const slug = (qp.get('m') || '').toLowerCase(), bizId = qp.get('biz');
+    const bySlug = /^[a-z0-9][a-z0-9-]{3,40}$/.test(slug);
     const nameEl = document.getElementById('customerBizName');
     const box = document.getElementById('customerMenuItems');
     const fail = (m) => { nameEl.textContent = m; box.innerHTML = ''; };
-    if (!safeId(bizId)) { fail('رابط غير صحيح'); return; }
-    customerBusinessId = bizId;
+    if (!bySlug && !safeId(bizId)) { fail('رابط غير صحيح'); return; }
+    customerBusinessId = bySlug ? null : bizId;
     if (!supabaseClient) { fail('خطأ في الاتصال'); return; }
     try {
-        const d = await rpc('customer_menu', { p_biz: bizId });
+        const d = bySlug ? await rpc('customer_menu_s', { p_slug: slug }) : await rpc('customer_menu', { p_biz: bizId });
         if (!d || !d.business) { fail('مطعم غير موجود'); return; }
         customerBusiness = d.business;
+        if (bySlug) customerBusinessId = d.business.id;
         nameEl.textContent = d.business.name;
         document.title = d.business.name + ' - Menu';
         customerMenuItems = d.items || [];
@@ -3317,6 +3324,7 @@ function setDefaultPermissions(role) {
     document.getElementById('permManageMenu').checked = perms.manage_menu;
     document.getElementById('permViewRevenue').checked = perms.view_revenue;
     document.getElementById('permViewExpenses').checked = perms.view_expenses;
+    document.getElementById('permAddReservation').checked = false;
 }
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -3356,6 +3364,7 @@ function editEmployee(empId) {
     document.getElementById('permManageMenu').checked = perms.manage_menu === true;
     document.getElementById('permViewRevenue').checked = perms.view_revenue === true;
     document.getElementById('permViewExpenses').checked = perms.view_expenses === true;
+    document.getElementById('permAddReservation').checked = perms.add_reservation === true;
 
     document.getElementById('saveEmployeeBtn').onclick = saveEmployee;
     document.getElementById('deleteEmployeeBtn').onclick = () => deleteEmployee(empId);
@@ -3383,7 +3392,8 @@ async function saveEmployee() {
         print_receipt: document.getElementById('permPrintReceipt').checked,
         manage_menu: document.getElementById('permManageMenu').checked,
         view_revenue: document.getElementById('permViewRevenue').checked,
-        view_expenses: document.getElementById('permViewExpenses').checked
+        view_expenses: document.getElementById('permViewExpenses').checked,
+        add_reservation: document.getElementById('permAddReservation').checked
     };
 
     if (!name || name.length > 60 || (!id && !pin) || (pin && !/^\d{4,6}$/.test(pin))) { errEl.textContent = t('error_general'); return; }
@@ -4018,38 +4028,128 @@ async function submitAddItems(orderId) {
 }
 
 // ============================================================
-// RESERVATIONS — الحجوزات (جديد)
+// RESERVATIONS — الحجوزات / Reservations
 // كل التعامل مع السيرفر عن طريق دوال rsv_* (بتتحقق من جلسة الموظف والصلاحية في قاعدة البيانات)
 // ============================================================
-let reservations = [], rsvSettings = null, rsvLast = 0, rsvSetLast = 0;
+Object.assign(translations.ar, {
+    rsv_title: 'الحجوزات', rsv_tab_pending: 'بانتظار التأكيد', rsv_tab_upcoming: 'القادمة', rsv_tab_today: 'النهاردة', rsv_tab_history: 'السجل',
+    rsv_empty: 'مفيش حجوزات هنا',
+    rsv_st_pending: 'قيد التأكيد', rsv_st_confirmed: 'مؤكد', rsv_st_seated: 'حضر', rsv_st_cancelled: 'ملغي', rsv_st_no_show: 'لم يحضر', rsv_st_expired: 'انتهت المهلة',
+    rsv_a_confirm: 'تأكيد الحجز', rsv_a_cancel: 'إلغاء', rsv_a_cancel_res: 'إلغاء الحجز', rsv_a_arrived: 'العميل حضر', rsv_a_noshow: 'العميل مجاش', rsv_a_open_table: 'فتح الطاولة',
+    rsv_guests: '{n} أفراد', rsv_table_n: 'ترابيزة {n}', rsv_last_action: 'آخر إجراء: {n}', rsv_manual_tag: 'يدوي',
+    rsv_t_confirmed: 'تم تأكيد الحجز', rsv_t_arrived: 'تم تسجيل الحضور', rsv_t_noshow: 'تم إلغاء الحجز (العميل مجاش)', rsv_t_cancelled: 'تم إلغاء الحجز',
+    rsv_t_new: 'حجز جديد بانتظار التأكيد: {n}', rsv_c_noshow: 'تأكيد: العميل مجاش وهيتلغي الحجز؟', rsv_c_cancel: 'تأكيد إلغاء الحجز؟',
+    rsv_bar_pending: '{n} بانتظار التأكيد', rsv_bar_up: '{n} مؤكد قادم', rsv_manual_btn: 'حجز يدوي', rsv_pop_title: 'حجز — ترابيزة {n}',
+    rsv_e_bad_state: 'حالة الحجز اتغيّرت — اتحدّثت القائمة', rsv_e_conflict: 'الترابيزة اتحجزت لحد تاني في الوقت ده', rsv_e_forbidden: 'ملكش صلاحية للإجراء ده',
+    rsv_e_bad_hours: 'مواعيد العمل غير صحيحة', rsv_e_bad_zones: 'المناطق (Zones) غير صحيحة', rsv_e_bad_contact: 'بيانات التواصل غير صحيحة', rsv_e_bad_input: 'بيانات غير صحيحة',
+    rsv_e_bad_name: 'اكتب اسم صحيح (حرفين على الأقل بدون رموز)', rsv_e_bad_phone: 'رقم الموبايل غير صحيح', rsv_e_bad_party: 'عدد الأفراد غير صحيح',
+    rsv_e_bad_date: 'الوقت ده غير مسموح', rsv_e_bad_table: 'الترابيزة غير موجودة', rsv_e_unavailable: 'مفيش ترابيزة فاضية في الوقت ده', rsv_e_bad_notes: 'الملاحظات فيها رموز غير مسموحة',
+    rsv_s_online: 'الحجز الأونلاين', rsv_s_on: 'مفعّل', rsv_s_off: 'متوقف', rsv_s_link: 'لينك صفحة الحجز', rsv_s_copy: 'نسخ اللينك', rsv_s_print: 'طباعة / حفظ PDF',
+    rsv_s_open: 'إعدادات الحجز (المواعيد، المدة، المناطق، التواصل)', rsv_s_noplan: 'الحجز الأونلاين غير متاح في باقتك — تواصل مع الإدارة للترقية',
+    rsv_s_loading: 'جاري التحميل…', rsv_s_fail: 'تعذّر تحميل إعدادات الحجز (تأكد من الاتصال)', rsv_copied: 'تم نسخ اللينك', rsv_qr_fail: 'تعذّر تحميل الـ QR',
+    rsv_poster: 'امسح الكود واحجز ترابيزتك',
+    rsv_set_title: 'إعدادات الحجز', rsv_enable: 'تفعيل الحجز الأونلاين', rsv_hours: 'مواعيد العمل',
+    rsv_d0: 'الأحد', rsv_d1: 'الإثنين', rsv_d2: 'الثلاثاء', rsv_d3: 'الأربعاء', rsv_d4: 'الخميس', rsv_d5: 'الجمعة', rsv_d6: 'السبت',
+    rsv_hours_hint: 'لو وقت الإقفال أصغر من الفتح (مثلاً 18:00 → 02:00) يعني بعد منتصف الليل.',
+    rsv_sec_booking: 'الحجز', rsv_duration: 'مدة الحجز', rsv_dur_custom: 'مدة مخصصة…', rsv_dur_custom_ph: 'بالدقايق',
+    rsv_step: 'الفاصل بين المواعيد المعروضة', rsv_every_min: 'كل {n} دقيقة', rsv_every_hour: 'كل ساعة',
+    rsv_notice: 'أقل وقت قبل الحجز', rsv_days_ahead: 'أقصى مدة حجز مقدّم (بالأيام)',
+    rsv_hold: 'مهلة تأكيد الحجز (بعدها الحجز بيتلغي تلقائي لو ماتأكدش)', rsv_remind: 'إظهار علامة الحجز على الترابيزة قبل الميعاد بـ',
+    rsv_n_min: '{n} دقيقة', rsv_none: 'بدون', rsv_1h: 'ساعة', rsv_2h: 'ساعتين', rsv_1d: 'يوم', rsv_n_hours_pl: '{n} ساعات', rsv_n_hours: '{n} ساعة', rsv_half_h: 'نص ساعة',
+    rsv_sec_zones: 'المناطق (Zones)', rsv_zones_on: 'العميل يختار المنطقة', rsv_zones_list: 'أسماء المناطق (مفصولة بفاصلة) — لازم تطابق خانة «المنطقة» في كل ترابيزة', rsv_zones_ph: 'داخلي، خارجي، View',
+    rsv_sec_contact: 'التواصل لتأكيد الحجز', rsv_ctype: 'وسيلة التواصل', rsv_c_whatsapp: 'واتساب', rsv_c_instagram: 'انستجرام', rsv_c_phone: 'اتصال', rsv_c_link: 'رابط آخر (https)',
+    rsv_cvalue: 'الرقم / اليوزر / الرابط', rsv_cvalue_ph: '+201001234567 أو username أو https://…', rsv_cnote: 'رسالة للعميل (مثلاً: ابعت صورة التحويل)',
+    rsv_regen: 'تغيير لينك الحجز والمنيو (القديم هيبطل يشتغل)',
+    rsv_v_hours: 'وقت الفتح والإقفال مينفعش يكونوا نفس الساعة', rsv_v_dur: 'مدة الحجز لازم تكون بين 15 و480 دقيقة', rsv_v_days: 'عدد الأيام بين 1 و180', rsv_v_zones: 'اكتب منطقة واحدة على الأقل',
+    rsv_saved: 'تم حفظ إعدادات الحجز', rsv_regen_confirm: 'اللينك القديم وكود الـ QR المطبوع (الحجز والمنيو) هيبطلوا يشتغلوا. تكمل؟', rsv_regen_done: 'تم تغيير اللينك',
+    rsv_tbl_zone: 'المنطقة / Zone (للحجز الأونلاين)', rsv_tbl_zone_ph: 'مثال: داخلي', rsv_tbl_bookable: 'متاحة للحجز الأونلاين',
+    rsv_tbl_photo: 'صورة الترابيزة (بتظهر للعميل في صفحة الحجز)', rsv_tbl_photo_rm: 'حذف الصورة', rsv_tbl_photo_bad: 'الصورة غير صالحة (PNG/JPG/WEBP حتى 3MB)', rsv_tbl_photo_fail: 'تعذّر حفظ صورة الترابيزة',
+    rsv_logo_fail: 'تعذّر رفع اللوجو لصفحة الحجز (الحجم كبير؟)',
+    rsv_m_title: 'حجز يدوي', rsv_m_name: 'اسم الحجز', rsv_m_phone: 'رقم الموبايل (اختياري)', rsv_m_party: 'عدد الأفراد', rsv_m_date: 'اليوم', rsv_m_time: 'الساعة',
+    rsv_m_dur: 'المدة', rsv_m_table: 'الترابيزة', rsv_m_auto: 'تلقائي (أصغر ترابيزة مناسبة)', rsv_m_tbl_opt: 'ترابيزة {n} ({c} أفراد)', rsv_m_notes: 'ملاحظات (اختياري)',
+    rsv_m_saved: 'تم إضافة الحجز', rsv_m_v_name: 'اكتب اسم الحجز', rsv_m_v_time: 'اختار اليوم والساعة',
+    perm_add_reservation: 'إضافة حجز يدوي'
+});
+Object.assign(translations.en, {
+    rsv_title: 'Reservations', rsv_tab_pending: 'Pending', rsv_tab_upcoming: 'Upcoming', rsv_tab_today: 'Today', rsv_tab_history: 'History',
+    rsv_empty: 'No reservations here',
+    rsv_st_pending: 'Pending', rsv_st_confirmed: 'Confirmed', rsv_st_seated: 'Arrived', rsv_st_cancelled: 'Cancelled', rsv_st_no_show: 'No-show', rsv_st_expired: 'Expired',
+    rsv_a_confirm: 'Confirm', rsv_a_cancel: 'Cancel', rsv_a_cancel_res: 'Cancel reservation', rsv_a_arrived: 'Customer arrived', rsv_a_noshow: "Customer didn't come", rsv_a_open_table: 'Open table',
+    rsv_guests: '{n} guests', rsv_table_n: 'Table {n}', rsv_last_action: 'Last action: {n}', rsv_manual_tag: 'Manual',
+    rsv_t_confirmed: 'Reservation confirmed', rsv_t_arrived: 'Arrival recorded', rsv_t_noshow: 'Reservation cancelled (no-show)', rsv_t_cancelled: 'Reservation cancelled',
+    rsv_t_new: 'New reservation awaiting confirmation: {n}', rsv_c_noshow: "Confirm: the customer didn't come and the reservation will be cancelled?", rsv_c_cancel: 'Cancel this reservation?',
+    rsv_bar_pending: '{n} pending', rsv_bar_up: '{n} upcoming', rsv_manual_btn: 'New reservation', rsv_pop_title: 'Reservation — Table {n}',
+    rsv_e_bad_state: 'The reservation changed — list refreshed', rsv_e_conflict: 'The table was booked by someone else at that time', rsv_e_forbidden: "You don't have permission for this action",
+    rsv_e_bad_hours: 'Invalid working hours', rsv_e_bad_zones: 'Invalid zones', rsv_e_bad_contact: 'Invalid contact details', rsv_e_bad_input: 'Invalid input',
+    rsv_e_bad_name: 'Enter a valid name (2+ characters, no symbols)', rsv_e_bad_phone: 'Invalid phone number', rsv_e_bad_party: 'Invalid number of guests',
+    rsv_e_bad_date: 'That time is not allowed', rsv_e_bad_table: 'Table not found', rsv_e_unavailable: 'No table is free at that time', rsv_e_bad_notes: 'Notes contain invalid characters',
+    rsv_s_online: 'Online booking', rsv_s_on: 'Enabled', rsv_s_off: 'Off', rsv_s_link: 'Booking page link', rsv_s_copy: 'Copy link', rsv_s_print: 'Print / Save as PDF',
+    rsv_s_open: 'Booking settings (hours, duration, zones, contact)', rsv_s_noplan: "Online booking isn't included in your plan — contact support to upgrade",
+    rsv_s_loading: 'Loading…', rsv_s_fail: "Couldn't load booking settings (check your connection)", rsv_copied: 'Link copied', rsv_qr_fail: "Couldn't load the QR code",
+    rsv_poster: 'Scan the code to book your table',
+    rsv_set_title: 'Booking settings', rsv_enable: 'Enable online booking', rsv_hours: 'Working hours',
+    rsv_d0: 'Sunday', rsv_d1: 'Monday', rsv_d2: 'Tuesday', rsv_d3: 'Wednesday', rsv_d4: 'Thursday', rsv_d5: 'Friday', rsv_d6: 'Saturday',
+    rsv_hours_hint: 'If closing time is earlier than opening (e.g. 18:00 → 02:00) it means after midnight.',
+    rsv_sec_booking: 'Booking', rsv_duration: 'Reservation duration', rsv_dur_custom: 'Custom…', rsv_dur_custom_ph: 'Minutes',
+    rsv_step: 'Interval between offered times', rsv_every_min: 'Every {n} min', rsv_every_hour: 'Every hour',
+    rsv_notice: 'Minimum notice before booking', rsv_days_ahead: 'Max days ahead',
+    rsv_hold: 'Confirmation window (unconfirmed reservations expire automatically after this)', rsv_remind: 'Show the reservation marker on the table before the time by',
+    rsv_n_min: '{n} min', rsv_none: 'None', rsv_1h: '1 hour', rsv_2h: '2 hours', rsv_1d: '1 day', rsv_n_hours_pl: '{n} hours', rsv_n_hours: '{n} hours', rsv_half_h: '30 min',
+    rsv_sec_zones: 'Zones', rsv_zones_on: 'Customer chooses the zone', rsv_zones_list: "Zone names (comma-separated) — must match each table's Zone field", rsv_zones_ph: 'Indoor, Outdoor, View',
+    rsv_sec_contact: 'Contact to confirm the booking', rsv_ctype: 'Contact method', rsv_c_whatsapp: 'WhatsApp', rsv_c_instagram: 'Instagram', rsv_c_phone: 'Phone call', rsv_c_link: 'Other link (https)',
+    rsv_cvalue: 'Number / username / link', rsv_cvalue_ph: '+201001234567, username or https://…', rsv_cnote: 'Message to the customer (e.g. send the transfer receipt)',
+    rsv_regen: 'Change booking & menu link (the old one will stop working)',
+    rsv_v_hours: "Opening and closing time can't be the same", rsv_v_dur: 'Duration must be between 15 and 480 minutes', rsv_v_days: 'Days must be between 1 and 180', rsv_v_zones: 'Enter at least one zone',
+    rsv_saved: 'Booking settings saved', rsv_regen_confirm: 'The old link and printed QR codes (booking and menu) will stop working. Continue?', rsv_regen_done: 'Link changed',
+    rsv_tbl_zone: 'Zone (for online booking)', rsv_tbl_zone_ph: 'e.g. Indoor', rsv_tbl_bookable: 'Available for online booking',
+    rsv_tbl_photo: 'Table photo (shown to customers on the booking page)', rsv_tbl_photo_rm: 'Remove photo', rsv_tbl_photo_bad: 'Invalid image (PNG/JPG/WEBP up to 3MB)', rsv_tbl_photo_fail: "Couldn't save the table photo",
+    rsv_logo_fail: "Couldn't upload the logo to the booking page (too large?)",
+    rsv_m_title: 'Manual reservation', rsv_m_name: 'Reservation name', rsv_m_phone: 'Phone (optional)', rsv_m_party: 'Guests', rsv_m_date: 'Date', rsv_m_time: 'Time',
+    rsv_m_dur: 'Duration', rsv_m_table: 'Table', rsv_m_auto: 'Automatic (smallest suitable table)', rsv_m_tbl_opt: 'Table {n} ({c} seats)', rsv_m_notes: 'Notes (optional)',
+    rsv_m_saved: 'Reservation added', rsv_m_v_name: 'Enter the reservation name', rsv_m_v_time: 'Pick a date and time',
+    perm_add_reservation: 'Add manual reservation'
+});
+
+let reservations = [], rsvSettings = null, rsvLast = 0, rsvSetLast = 0, rsvLogoTried = false;
 let rsvTab = 'pending', rsvBackDays = 1.5, rsvPopupTable = null, rsvSeen = null, rsvPhotoChange;
-const RSV_ERR = {
-    bad_state: 'حالة الحجز اتغيّرت — اتحدّثت القائمة', conflict: 'الترابيزة اتحجزت لحد تاني في الوقت ده',
-    forbidden: 'ملكش صلاحية للإجراء ده', bad_hours: 'مواعيد العمل غير صحيحة', bad_zones: 'المناطق (Zones) غير صحيحة',
-    bad_contact: 'بيانات التواصل غير صحيحة', bad_input: 'بيانات غير صحيحة'
-};
-const RSV_STATUS = {
-    pending: ['قيد التأكيد', 'badge-warning'], confirmed: ['مؤكد', 'badge-success'], seated: ['حضر', 'badge-info'],
-    cancelled: ['ملغي', 'badge-cancelled'], no_show: ['لم يحضر', 'badge-cancelled'], expired: ['انتهت المهلة', 'badge-inactive']
-};
-const RSV_DAYS = [[6, 'السبت'], [0, 'الأحد'], [1, 'الإثنين'], [2, 'الثلاثاء'], [3, 'الأربعاء'], [4, 'الخميس'], [5, 'الجمعة']];
+const RSV_STATUS_CLS = { pending: 'badge-warning', confirmed: 'badge-success', seated: 'badge-info', cancelled: 'badge-cancelled', no_show: 'badge-cancelled', expired: 'badge-inactive' };
+const RSV_DAY_ORDER = [6, 0, 1, 2, 3, 4, 5];
 
 function rsvAllowed() { return !!currentUser && hasPermission('tables') && planHas('reservations'); }
-function rsvTime(iso) { return new Date(iso).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' }); }
-function rsvDay(iso) { return new Date(iso).toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' }); }
+function rsvCanAdd() { return !!currentUser && hasPermission('add_reservation') && planHas('reservations'); }
+function rsvLoc() { return currentLang === 'ar' ? 'ar-EG' : 'en-US'; }
+function rsvTime(iso) { return new Date(iso).toLocaleTimeString(rsvLoc(), { hour: 'numeric', minute: '2-digit' }); }
+function rsvDay(iso) { return new Date(iso).toLocaleDateString(rsvLoc(), { weekday: 'long', day: 'numeric', month: 'long' }); }
+function rsvMin(m) {
+    if (m < 60) return t('rsv_n_min', { n: m });
+    if (m === 60) return t('rsv_1h');
+    if (m === 120) return t('rsv_2h');
+    if (m === 1440) return t('rsv_1d');
+    const h = m / 60;
+    return t(Number.isInteger(h) && h <= 10 ? 'rsv_n_hours_pl' : 'rsv_n_hours', { n: String(+h.toFixed(1)) });
+}
 function rsvBookingLink() {
     if (!rsvSettings || !rsvSettings.slug) return '';
     return location.origin + location.pathname.replace(/[^/]*$/, '') + 'Book.html?s=' + encodeURIComponent(rsvSettings.slug);
 }
 function rsvErrMsg(e) {
     const m = String((e && (e.message || e.error)) || e || '');
-    return RSV_ERR[m] || RSV_ERR[(m.match(/[a-z_]+/) || [''])[0]] || t('error_general');
+    const k = 'rsv_e_' + ((m.match(/[a-z_]+/) || [''])[0]);
+    return translations[currentLang][k] ? t(k) : t('error_general');
 }
+function rsvErrKey(code) { const k = 'rsv_e_' + code; return translations[currentLang][k] ? t(k) : t('error_general'); }
 
 async function loadRsvSettings(force) {
     if (!rsvAllowed()) return;
     if (!force && rsvSettings && Date.now() - rsvSetLast < 300000) return;
     try { rsvSettings = await rpc('rsv_get_settings'); rsvSetLast = Date.now(); } catch (e) { /* أوفلاين أو الميزة مش متفعّلة */ }
+    // مزامنة لوجو الجهاز مرة واحدة مع صفحة الحجز العامة
+    if (rsvSettings && !rsvSettings.has_logo && businessLogo && !rsvLogoTried && hasPermission('settings')) { rsvLogoTried = true; rsvSyncLogo(businessLogo); }
+}
+function rsvSyncLogo(img) {
+    if (!currentUser || !hasPermission('settings') || !navigator.onLine) return;
+    rpc('rsv_set_logo', { p_image: img || null }).then(() => { if (rsvSettings) rsvSettings.has_logo = !!img; })
+        .catch(() => showToast(t('rsv_logo_fail'), 'error'));
 }
 
 async function loadReservations(force) {
@@ -4064,7 +4164,7 @@ async function loadReservations(force) {
         if (!Array.isArray(list)) return;
         reservations = list;
         const pend = new Set(list.filter(r => r.status === 'pending').map(r => r.id));
-        if (rsvSeen) list.filter(r => r.status === 'pending' && !rsvSeen.has(r.id)).forEach(r => showToast('حجز جديد بانتظار التأكيد: ' + r.customer_name, 'success'));
+        if (rsvSeen) list.filter(r => r.status === 'pending' && !rsvSeen.has(r.id)).forEach(r => showToast(t('rsv_t_new', { n: r.customer_name }), 'success'));
         rsvSeen = pend;
         updateRsvBadge();
         if (rsvPopupTable) renderRsvPopup();
@@ -4083,8 +4183,9 @@ function updateRsvBadge() {
     const bar = document.getElementById('rsvTablesBar');
     if (!bar) return;
     const up = reservations.filter(r => r.status === 'confirmed' && new Date(r.ends_at) > new Date()).length;
-    if (!rsvAllowed() || (!n && !up)) { bar.innerHTML = ''; return; }
-    bar.innerHTML = `<div class="rsv-bar" onclick="navigateTo('view-reservations')"><span><i class="fa-solid fa-calendar-check"></i> الحجوزات${n ? ` — <b>${n}</b> بانتظار التأكيد` : ''}${up ? ` · ${up} مؤكد قادم` : ''}</span><i class="fa-solid fa-chevron-left"></i></div>`;
+    const add = rsvCanAdd();
+    if (!rsvAllowed() || (!n && !up && !add)) { bar.innerHTML = ''; return; }
+    bar.innerHTML = `<div class="rsv-bar" data-act="gores"><span><i class="fa-solid fa-calendar-check"></i> ${t('rsv_title')}${n ? ` — <b>${n}</b> ${t('rsv_bar_pending', { n: '' }).trim()}` : ''}${up ? ` · ${t('rsv_bar_up', { n: up })}` : ''}</span>${add ? `<button type="button" class="btn btn-primary btn-xs" data-act="manual"><i class="fa-solid fa-plus"></i> ${t('rsv_manual_btn')}</button>` : ''}</div>`;
 }
 
 // ---------- علامة الحجز فوق الترابيزة ----------
@@ -4146,7 +4247,7 @@ function renderRsvPopup() {
     const list = rsvForTable(rsvPopupTable, 12);
     if (!list.length) { closeRsvPopup(); return; }
     const p = ensureRsvPopup(), tb = tables.find(x => x.id === rsvPopupTable);
-    document.getElementById('rsvPopTitle').textContent = 'حجز — ترابيزة ' + (tb ? tb.number : '');
+    document.getElementById('rsvPopTitle').textContent = t('rsv_pop_title', { n: tb ? tb.number : '' });
     document.getElementById('rsvPopBody').innerHTML = list.map(r => rsvCardInner(r, true)).join('');
     p.classList.add('show');
 }
@@ -4156,23 +4257,24 @@ function rsvBtn(act, id, label, cls) {
     return `<button type="button" class="btn ${cls} btn-sm" data-act="${act}" data-id="${safeId(id)}">${label}</button>`;
 }
 function rsvCardInner(r, inPopup) {
-    const st = RSV_STATUS[r.status] || [escapeHtml(r.status), 'badge-inactive'];
+    const cls = RSV_STATUS_CLS[r.status] || 'badge-inactive';
+    const label = translations[currentLang]['rsv_st_' + r.status] ? t('rsv_st_' + r.status) : escapeHtml(r.status);
     const started = Date.now() >= new Date(r.starts_at);
     let acts = '';
-    if (r.status === 'pending') acts = rsvBtn('confirm', r.id, 'تأكيد الحجز', 'btn-primary') + rsvBtn('cancel', r.id, 'إلغاء', 'btn-ghost');
+    if (r.status === 'pending') acts = rsvBtn('confirm', r.id, t('rsv_a_confirm'), 'btn-primary') + rsvBtn('cancel', r.id, t('rsv_a_cancel'), 'btn-ghost');
     else if (r.status === 'confirmed') acts = started
-        ? rsvBtn('arrived', r.id, 'العميل حضر', 'btn-primary') + rsvBtn('noshow', r.id, 'العميل مجاش', 'btn-danger')
-        : rsvBtn('cancel', r.id, 'إلغاء الحجز', 'btn-ghost');
-    else if (r.status === 'seated' && r.table_id) acts = `<button type="button" class="btn btn-primary btn-sm" data-act="opentable" data-table="${safeId(r.table_id)}">فتح الطاولة</button>`;
+        ? rsvBtn('arrived', r.id, t('rsv_a_arrived'), 'btn-primary') + rsvBtn('noshow', r.id, t('rsv_a_noshow'), 'btn-danger')
+        : rsvBtn('cancel', r.id, t('rsv_a_cancel_res'), 'btn-ghost');
+    else if (r.status === 'seated' && r.table_id) acts = `<button type="button" class="btn btn-primary btn-sm" data-act="opentable" data-table="${safeId(r.table_id)}">${t('rsv_a_open_table')}</button>`;
     const when = inPopup ? `${escapeHtml(rsvTime(r.starts_at))} – ${escapeHtml(rsvTime(r.ends_at))}` : `${escapeHtml(rsvDay(r.starts_at))} · ${escapeHtml(rsvTime(r.starts_at))} – ${escapeHtml(rsvTime(r.ends_at))}`;
     return `<div class="${inPopup ? 'rsv-pop-item' : ''}">
-        <div class="rsv-head"><span class="rsv-name">${escapeHtml(r.customer_name)}</span><span class="badge ${st[1]}">${st[0]}</span></div>
+        <div class="rsv-head"><span class="rsv-name">${escapeHtml(r.customer_name)}${r.source === 'staff' ? ` <span class="badge badge-gold">${t('rsv_manual_tag')}</span>` : ''}</span><span class="badge ${cls}">${label}</span></div>
         <div class="rsv-meta">
             <div><i class="fa-regular fa-clock"></i> ${when}</div>
-            <div><i class="fa-solid fa-users"></i> ${Number(r.party_size) || 0} أفراد · <i class="fa-solid fa-chair"></i> ترابيزة ${escapeHtml(r.table_label || '—')}${r.zone ? ' · ' + escapeHtml(r.zone) : ''}</div>
-            <div><i class="fa-solid fa-phone"></i> <a href="tel:${escapeHtml(r.phone)}" dir="ltr">${escapeHtml(r.phone)}</a></div>
+            <div><i class="fa-solid fa-users"></i> ${t('rsv_guests', { n: Number(r.party_size) || 0 })} · <i class="fa-solid fa-chair"></i> ${t('rsv_table_n', { n: escapeHtml(r.table_label || '—') })}${r.zone ? ' · ' + escapeHtml(r.zone) : ''}</div>
+            ${r.phone ? `<div><i class="fa-solid fa-phone"></i> <a href="tel:${escapeHtml(r.phone)}" dir="ltr">${escapeHtml(r.phone)}</a></div>` : ''}
             ${r.notes ? `<div><i class="fa-regular fa-note-sticky"></i> ${escapeHtml(r.notes)}</div>` : ''}
-            ${r.handled_by ? `<div class="rsv-hint">آخر إجراء: ${escapeHtml(r.handled_by)}</div>` : ''}
+            ${r.handled_by ? `<div class="rsv-hint">${t('rsv_last_action', { n: escapeHtml(r.handled_by) })}</div>` : ''}
         </div>
         ${acts ? `<div class="rsv-actions">${acts}</div>` : ''}
     </div>`;
@@ -4182,16 +4284,17 @@ function rsvTabs() {
     const now = Date.now(), live = r => new Date(r.ends_at) > now;
     const day0 = new Date(); day0.setHours(0, 0, 0, 0); const day1 = day0.getTime() + 86400000;
     return [
-        ['pending', 'بانتظار التأكيد', r => r.status === 'pending'],
-        ['upcoming', 'القادمة', r => (r.status === 'confirmed' || r.status === 'seated') && live(r)],
-        ['today', 'النهاردة', r => { const s = new Date(r.starts_at).getTime(); return s >= day0 && s < day1; }],
-        ['history', 'السجل', r => !(['pending', 'confirmed', 'seated'].includes(r.status) && live(r))]
+        ['pending', t('rsv_tab_pending'), r => r.status === 'pending'],
+        ['upcoming', t('rsv_tab_upcoming'), r => (r.status === 'confirmed' || r.status === 'seated') && live(r)],
+        ['today', t('rsv_tab_today'), r => { const s = new Date(r.starts_at).getTime(); return s >= day0 && s < day1; }],
+        ['history', t('rsv_tab_history'), r => !(['pending', 'confirmed', 'seated'].includes(r.status) && live(r))]
     ];
 }
 function renderReservationsView() {
     const tabs = rsvTabs(), cur = tabs.find(x => x[0] === rsvTab) || tabs[0];
-    const tb = document.getElementById('rsvTabs'), box = document.getElementById('rsvList');
+    const tb = document.getElementById('rsvTabs'), box = document.getElementById('rsvList'), bar = document.getElementById('rsvToolbar');
     if (!tb || !box) return;
+    if (bar) bar.innerHTML = rsvCanAdd() ? `<button type="button" class="btn btn-primary btn-sm" data-act="manual"><i class="fa-solid fa-plus"></i> ${t('rsv_manual_btn')}</button>` : '';
     tb.innerHTML = tabs.map(x => {
         const n = x[0] === 'history' ? '' : ` (${reservations.filter(x[2]).length})`;
         return `<button type="button" class="btn ${x[0] === cur[0] ? 'active' : ''}" data-act="tab" data-tab="${x[0]}">${x[1]}${n}</button>`;
@@ -4199,13 +4302,15 @@ function renderReservationsView() {
     const list = reservations.filter(cur[2]);
     if (cur[0] === 'history') list.reverse();
     box.innerHTML = list.length ? list.map(r => `<div class="rsv-card">${rsvCardInner(r, false)}</div>`).join('')
-        : '<div class="empty" style="padding:20px;">مفيش حجوزات هنا</div>';
+        : `<div class="empty" style="padding:20px;">${t('rsv_empty')}</div>`;
 }
 
 async function rsvClick(ev) {
     const b = ev.target.closest('[data-act]');
     if (!b) return;
     const act = b.dataset.act, id = safeId(b.dataset.id);
+    if (act === 'manual') { ev.stopPropagation(); openRsvManual(); return; }
+    if (act === 'gores') { navigateTo('view-reservations'); return; }
     if (act === 'tab') {
         rsvTab = b.dataset.tab;
         const want = rsvTab === 'history' ? 30 : 1.5;
@@ -4215,59 +4320,102 @@ async function rsvClick(ev) {
     if (act === 'opentable') { closeRsvPopup(); openTableSheet(safeId(b.dataset.table)); return; }
     if (!id || !requireOnline()) return;
     const map = {
-        confirm: ['rsv_confirm', 'تم تأكيد الحجز'], arrived: ['rsv_arrived', 'تم تسجيل الحضور'],
-        noshow: ['rsv_noshow', 'تم إلغاء الحجز (العميل مجاش)'], cancel: ['rsv_cancel', 'تم إلغاء الحجز']
+        confirm: ['rsv_confirm', 'rsv_t_confirmed'], arrived: ['rsv_arrived', 'rsv_t_arrived'],
+        noshow: ['rsv_noshow', 'rsv_t_noshow'], cancel: ['rsv_cancel', 'rsv_t_cancelled']
     }[act];
     if (!map) return;
-    if ((act === 'cancel' || act === 'noshow') && !confirm(act === 'noshow' ? 'تأكيد: العميل مجاش وهيتلغي الحجز؟' : 'تأكيد إلغاء الحجز؟')) return;
+    if ((act === 'cancel' || act === 'noshow') && !confirm(t(act === 'noshow' ? 'rsv_c_noshow' : 'rsv_c_cancel'))) return;
     b.disabled = true;
     try {
         const r = await rpc(map[0], { p_id: id });
-        if (r && r.error) showToast(RSV_ERR[r.error] || t('error_general'), 'error');
+        if (r && r.error) showToast(rsvErrKey(r.error), 'error');
         else {
-            showToast(map[1], 'success');
+            showToast(t(map[1]), 'success');
             if (act === 'arrived' && r.table_id) { closeRsvPopup(); await loadReservations(true); renderTables(); navigateTo('view-tables'); openTableSheet(safeId(r.table_id)); return; }
         }
     } catch (e) { showToast(rsvErrMsg(e), 'error'); }
     await loadReservations(true);
     renderReservationsView(); renderTables();
 }
-document.addEventListener('click', e => { if (e.target.closest('#view-reservations')) rsvClick(e); });
+document.addEventListener('click', e => { if (e.target.closest('#view-reservations') || e.target.closest('#rsvTablesBar')) rsvClick(e); });
+
+// ---------- حجز يدوي من الكاشير ----------
+function openRsvManual() {
+    if (!rsvCanAdd()) return;
+    const d = new Date(Date.now() + 15 * 60000); d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
+    const pad = n => String(n).padStart(2, '0');
+    const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const def = (rsvSettings && rsvSettings.duration_min) || 90;
+    const durs = [...new Set([30, 45, 60, 90, 120, 150, 180, def])].sort((a, b) => a - b);
+    document.getElementById('rsvManualBody').innerHTML = `
+        <div class="field"><label>${t('rsv_m_name')}</label><input type="text" id="rsvMName" maxlength="60"></div>
+        <div class="field"><label>${t('rsv_m_phone')}</label><input type="tel" id="rsvMPhone" maxlength="20" dir="ltr" class="mono"></div>
+        <div class="field"><label>${t('rsv_m_party')}</label><input type="number" id="rsvMParty" min="1" max="50" value="2" class="mono"></div>
+        <div class="field"><label>${t('rsv_m_date')}</label><input type="date" id="rsvMDate" value="${today}"></div>
+        <div class="field"><label>${t('rsv_m_time')}</label><input type="time" id="rsvMTime" value="${hhmm}"></div>
+        <div class="field"><label>${t('rsv_m_dur')}</label><select id="rsvMDur">${durs.map(m => `<option value="${m}" ${m === def ? 'selected' : ''}>${rsvMin(m)}</option>`).join('')}</select></div>
+        <div class="field"><label>${t('rsv_m_table')}</label><select id="rsvMTable"><option value="">${t('rsv_m_auto')}</option>${[...tables].sort((a, b) => a.number - b.number).map(x => `<option value="${safeId(x.id)}">${t('rsv_m_tbl_opt', { n: escapeHtml(x.number), c: Number(x.capacity) || 4 })}</option>`).join('')}</select></div>
+        <div class="field"><label>${t('rsv_m_notes')}</label><textarea id="rsvMNotes" maxlength="200" rows="2"></textarea></div>
+        <button class="btn btn-primary btn-block" id="rsvMSave">${t('save')}</button>
+        <div class="error-text" id="rsvManualError"></div>`;
+    document.getElementById('rsvMSave').onclick = saveRsvManual;
+    openSheet('rsvManualOverlay');
+}
+async function saveRsvManual() {
+    if (!requireOnline()) return;
+    const g = id => document.getElementById(id), err = g('rsvManualError'); err.textContent = '';
+    const name = g('rsvMName').value.trim();
+    if (name.length < 2) { err.textContent = t('rsv_m_v_name'); return; }
+    if (!g('rsvMDate').value || !g('rsvMTime').value) { err.textContent = t('rsv_m_v_time'); return; }
+    const start = new Date(g('rsvMDate').value + 'T' + g('rsvMTime').value);
+    if (isNaN(+start)) { err.textContent = t('rsv_m_v_time'); return; }
+    const btn = g('rsvMSave'); btn.disabled = true;
+    try {
+        const r = await rpc('rsv_staff_create', {
+            p_name: name, p_phone: g('rsvMPhone').value.trim(), p_party: parseInt(g('rsvMParty').value, 10) || 0, p_start: start.toISOString(),
+            p_table: g('rsvMTable').value || null, p_duration: parseInt(g('rsvMDur').value, 10), p_notes: g('rsvMNotes').value.trim() || null
+        });
+        if (r && r.error) { err.textContent = rsvErrKey(r.error); btn.disabled = false; return; }
+        closeSheet('rsvManualOverlay'); showToast(t('rsv_m_saved'), 'success');
+        await loadReservations(true); renderReservationsView(); renderTables();
+    } catch (e) { err.textContent = rsvErrMsg(e); }
+    btn.disabled = false;
+}
 
 // ---------- قسم الإعدادات: ملخص + لينك + QR ----------
 async function renderRsvSettingsSummary() {
     const el = document.getElementById('rsvSettingsSummary');
     if (!el) return;
-    if (!planHas('reservations')) { el.innerHTML = '<div class="empty" style="padding:12px;">الحجز الأونلاين غير متاح في باقتك — تواصل مع الإدارة للترقية</div>'; return; }
+    if (!planHas('reservations')) { el.innerHTML = `<div class="empty" style="padding:12px;">${t('rsv_s_noplan')}</div>`; return; }
     if (!rsvSettings) {
-        el.innerHTML = '<div class="empty" style="padding:12px;">جاري التحميل…</div>';
+        el.innerHTML = `<div class="empty" style="padding:12px;">${t('rsv_s_loading')}</div>`;
         await loadRsvSettings(true);
-        if (!rsvSettings) { el.innerHTML = '<div class="empty" style="padding:12px;">تعذّر تحميل إعدادات الحجز (تأكد من الاتصال)</div>'; return; }
+        if (!rsvSettings) { el.innerHTML = `<div class="empty" style="padding:12px;">${t('rsv_s_fail')}</div>`; return; }
     }
     const s = rsvSettings, link = rsvBookingLink();
     el.innerHTML = `
-        <div class="list-row"><div class="row-title">الحجز الأونلاين</div><div class="row-value"><span class="badge ${s.enabled ? 'badge-success' : 'badge-inactive'}">${s.enabled ? 'مفعّل' : 'متوقف'}</span></div></div>
-        <div class="list-row"><div><div class="row-title">لينك صفحة الحجز</div><div class="row-sub mono" dir="ltr" style="word-break:break-all;">${escapeHtml(link)}</div></div></div>
+        <div class="list-row"><div class="row-title">${t('rsv_s_online')}</div><div class="row-value"><span class="badge ${s.enabled ? 'badge-success' : 'badge-inactive'}">${s.enabled ? t('rsv_s_on') : t('rsv_s_off')}</span></div></div>
+        <div class="list-row"><div><div class="row-title">${t('rsv_s_link')}</div><div class="row-sub mono" dir="ltr" style="word-break:break-all;">${escapeHtml(link)}</div></div></div>
         <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0;">
             <img alt="QR" width="130" height="130" style="background:#fff;padding:6px;border-radius:10px;" src="https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(link)}">
             <div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:150px;">
-                <button class="btn btn-ghost btn-sm" onclick="copyRsvLink()"><i class="fa-regular fa-copy"></i> نسخ اللينك</button>
-                <button class="btn btn-ghost btn-sm" onclick="printRsvPoster()"><i class="fa-solid fa-file-pdf"></i> طباعة / حفظ PDF</button>
+                <button class="btn btn-ghost btn-sm" onclick="copyRsvLink()"><i class="fa-regular fa-copy"></i> ${t('rsv_s_copy')}</button>
+                <button class="btn btn-ghost btn-sm" onclick="printRsvPoster()"><i class="fa-solid fa-file-pdf"></i> ${t('rsv_s_print')}</button>
             </div>
         </div>
-        <button class="btn btn-primary btn-sm btn-block" onclick="openRsvSettings()"><i class="fa-solid fa-sliders"></i> إعدادات الحجز (المواعيد، المدة، المناطق، التواصل)</button>`;
+        <button class="btn btn-primary btn-sm btn-block" onclick="openRsvSettings()"><i class="fa-solid fa-sliders"></i> ${t('rsv_s_open')}</button>`;
 }
 function copyRsvLink() {
     const l = rsvBookingLink();
-    (navigator.clipboard ? navigator.clipboard.writeText(l) : Promise.reject()).then(() => showToast('تم نسخ اللينك', 'success'), () => showToast(l, 'success'));
+    (navigator.clipboard ? navigator.clipboard.writeText(l) : Promise.reject()).then(() => showToast(t('rsv_copied'), 'success'), () => showToast(l, 'success'));
 }
 function printRsvPoster() {
     const link = rsvBookingLink(); if (!link) return;
     const p = document.getElementById('rsvPoster');
-    p.innerHTML = `<div class="rsv-poster-in"><h1>${escapeHtml(business.name)}</h1><p>امسح الكود واحجز ترابيزتك</p><img alt="QR" src="https://api.qrserver.com/v1/create-qr-code/?size=720x720&margin=10&data=${encodeURIComponent(link)}"><div class="rsv-poster-link">${escapeHtml(link)}</div></div>`;
+    p.innerHTML = `<div class="rsv-poster-in"><h1>${escapeHtml(business.name)}</h1><p>${t('rsv_poster')}</p><img alt="QR" src="https://api.qrserver.com/v1/create-qr-code/?size=720x720&margin=10&data=${encodeURIComponent(link)}"><div class="rsv-poster-link">${escapeHtml(link)}</div></div>`;
     const img = p.querySelector('img');
     const go = () => { document.body.classList.add('printing-rsv'); window.addEventListener('afterprint', () => document.body.classList.remove('printing-rsv'), { once: true }); window.print(); };
-    if (img.complete && img.naturalWidth) go(); else { img.onload = go; img.onerror = () => showToast('تعذّر تحميل الـ QR', 'error'); }
+    if (img.complete && img.naturalWidth) go(); else { img.onload = go; img.onerror = () => showToast(t('rsv_qr_fail'), 'error'); }
 }
 
 // ---------- شيت إعدادات الحجز ----------
@@ -4277,32 +4425,33 @@ function openRsvSettings() {
     (s.work_hours || []).forEach(h => { hrs[h.d] = h; });
     const sel = (id, val, opts) => `<select id="${id}">${opts.map(o => `<option value="${o[0]}" ${String(o[0]) === String(val) ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>`;
     const presets = [30, 45, 60, 90, 120, 150, 180], isCustom = !presets.includes(s.duration_min);
+    const minOpts = arr => arr.map(m => [m, m === 0 ? t('rsv_none') : rsvMin(m)]);
     document.getElementById('rsvSettingsBody').innerHTML = `
-        <div class="field"><label class="rsv-check"><input type="checkbox" id="rsvEnabled" ${s.enabled ? 'checked' : ''}> <span>تفعيل الحجز الأونلاين</span></label></div>
-        <div class="section-title">مواعيد العمل</div>
-        ${RSV_DAYS.map(([d, name]) => { const h = hrs[d] || { open: true, from: '10:00', to: '23:00' }; return `
+        <div class="field"><label class="rsv-check"><input type="checkbox" id="rsvEnabled" ${s.enabled ? 'checked' : ''}> <span>${t('rsv_enable')}</span></label></div>
+        <div class="section-title">${t('rsv_hours')}</div>
+        ${RSV_DAY_ORDER.map(d => { const h = hrs[d] || { open: true, from: '10:00', to: '23:00' }; return `
             <div class="list-row" style="gap:6px;flex-wrap:wrap;">
-                <label class="rsv-check" style="min-width:90px;"><input type="checkbox" data-wh-open="${d}" ${h.open ? 'checked' : ''}> <span>${name}</span></label>
-                <span><input type="time" data-wh-from="${d}" value="${escapeHtml(h.from)}"> → <input type="time" data-wh-to="${d}" value="${escapeHtml(h.to)}"></span>
+                <label class="rsv-check" style="min-width:90px;"><input type="checkbox" data-wh-open="${d}" ${h.open ? 'checked' : ''}> <span>${t('rsv_d' + d)}</span></label>
+                <span dir="ltr"><input type="time" data-wh-from="${d}" value="${escapeHtml(h.from)}"> → <input type="time" data-wh-to="${d}" value="${escapeHtml(h.to)}"></span>
             </div>`; }).join('')}
-        <div class="rsv-hint">لو وقت الإقفال أصغر من الفتح (مثلاً 18:00 → 02:00) يعني بعد منتصف الليل.</div>
-        <div class="section-title">الحجز</div>
-        <div class="field"><label>مدة الحجز</label>${sel('rsvDur', isCustom ? 'custom' : s.duration_min, presets.map(m => [m, m < 60 ? m + ' دقيقة' : (m % 60 ? (m / 60) + ' ساعة' : (m / 60) + ' ساعة')]).concat([['custom', 'مدة مخصصة…']]))}
-            <input type="number" id="rsvDurCustom" min="15" max="480" step="5" class="mono" style="margin-top:6px;${isCustom ? '' : 'display:none;'}" value="${s.duration_min}" placeholder="بالدقايق"></div>
-        <div class="field"><label>الفاصل بين المواعيد المعروضة</label>${sel('rsvStep', s.slot_step_min, [[15, 'كل 15 دقيقة'], [30, 'كل 30 دقيقة'], [60, 'كل ساعة']])}</div>
-        <div class="field"><label>أقل وقت قبل الحجز</label>${sel('rsvNotice', s.min_notice_min, [[0, 'بدون'], [30, '30 دقيقة'], [60, 'ساعة'], [120, 'ساعتين'], [240, '4 ساعات'], [720, '12 ساعة'], [1440, 'يوم']])}</div>
-        <div class="field"><label>أقصى مدة حجز مقدّم (بالأيام)</label><input type="number" id="rsvDays" min="1" max="180" class="mono" value="${s.max_days_ahead}"></div>
-        <div class="field"><label>مهلة تأكيد الحجز (بعدها الحجز بيتلغي تلقائي لو ماتأكدش)</label>${sel('rsvHold', s.hold_min, [[15, '15 دقيقة'], [30, '30 دقيقة'], [60, 'ساعة'], [120, 'ساعتين'], [240, '4 ساعات'], [720, '12 ساعة']])}</div>
-        <div class="field"><label>إظهار علامة الحجز على الترابيزة قبل الميعاد بـ</label>${sel('rsvRemind', s.remind_before_min, [[30, 'نص ساعة'], [60, 'ساعة'], [120, 'ساعتين']])}</div>
-        <div class="section-title">المناطق (Zones)</div>
-        <div class="field"><label class="rsv-check"><input type="checkbox" id="rsvZonesOn" ${s.zones_enabled ? 'checked' : ''}> <span>العميل يختار المنطقة</span></label></div>
-        <div class="field"><label>أسماء المناطق (مفصولة بفاصلة) — لازم تطابق خانة «المنطقة» في كل ترابيزة</label><input type="text" id="rsvZones" maxlength="300" placeholder="داخلي، خارجي، View" value="${escapeHtml((s.zones || []).join('، '))}"></div>
-        <div class="section-title">التواصل لتأكيد الحجز</div>
-        <div class="field"><label>وسيلة التواصل</label>${sel('rsvCType', s.contact_type, [['whatsapp', 'واتساب'], ['instagram', 'انستجرام'], ['phone', 'اتصال'], ['link', 'رابط آخر (https)']])}</div>
-        <div class="field"><label>الرقم / اليوزر / الرابط</label><input type="text" id="rsvCValue" maxlength="300" dir="ltr" value="${escapeHtml(s.contact_value)}" placeholder="+201001234567 أو username أو https://…"></div>
-        <div class="field"><label>رسالة للعميل (مثلاً: ابعت صورة التحويل)</label><textarea id="rsvCNote" maxlength="300" rows="2">${escapeHtml(s.contact_note)}</textarea></div>
-        <button class="btn btn-primary btn-block" onclick="saveRsvSettings()">حفظ</button>
-        <button class="btn btn-ghost btn-block" style="margin-top:8px;" onclick="regenRsvSlug()"><i class="fa-solid fa-rotate"></i> تغيير لينك الحجز (القديم هيبطل يشتغل)</button>
+        <div class="rsv-hint">${t('rsv_hours_hint')}</div>
+        <div class="section-title">${t('rsv_sec_booking')}</div>
+        <div class="field"><label>${t('rsv_duration')}</label>${sel('rsvDur', isCustom ? 'custom' : s.duration_min, presets.map(m => [m, rsvMin(m)]).concat([['custom', t('rsv_dur_custom')]]))}
+            <input type="number" id="rsvDurCustom" min="15" max="480" step="5" class="mono" style="margin-top:6px;${isCustom ? '' : 'display:none;'}" value="${s.duration_min}" placeholder="${t('rsv_dur_custom_ph')}"></div>
+        <div class="field"><label>${t('rsv_step')}</label>${sel('rsvStep', s.slot_step_min, [15, 30, 60].map(m => [m, m === 60 ? t('rsv_every_hour') : t('rsv_every_min', { n: m })]))}</div>
+        <div class="field"><label>${t('rsv_notice')}</label>${sel('rsvNotice', s.min_notice_min, minOpts([0, 30, 60, 120, 240, 720, 1440]))}</div>
+        <div class="field"><label>${t('rsv_days_ahead')}</label><input type="number" id="rsvDays" min="1" max="180" class="mono" value="${s.max_days_ahead}"></div>
+        <div class="field"><label>${t('rsv_hold')}</label>${sel('rsvHold', s.hold_min, minOpts([15, 30, 60, 120, 240, 720]))}</div>
+        <div class="field"><label>${t('rsv_remind')}</label>${sel('rsvRemind', s.remind_before_min, minOpts([30, 60, 120]))}</div>
+        <div class="section-title">${t('rsv_sec_zones')}</div>
+        <div class="field"><label class="rsv-check"><input type="checkbox" id="rsvZonesOn" ${s.zones_enabled ? 'checked' : ''}> <span>${t('rsv_zones_on')}</span></label></div>
+        <div class="field"><label>${t('rsv_zones_list')}</label><input type="text" id="rsvZones" maxlength="300" placeholder="${t('rsv_zones_ph')}" value="${escapeHtml((s.zones || []).join('، '))}"></div>
+        <div class="section-title">${t('rsv_sec_contact')}</div>
+        <div class="field"><label>${t('rsv_ctype')}</label>${sel('rsvCType', s.contact_type, [['whatsapp', t('rsv_c_whatsapp')], ['instagram', t('rsv_c_instagram')], ['phone', t('rsv_c_phone')], ['link', t('rsv_c_link')]])}</div>
+        <div class="field"><label>${t('rsv_cvalue')}</label><input type="text" id="rsvCValue" maxlength="300" dir="ltr" value="${escapeHtml(s.contact_value)}" placeholder="${t('rsv_cvalue_ph')}"></div>
+        <div class="field"><label>${t('rsv_cnote')}</label><textarea id="rsvCNote" maxlength="300" rows="2">${escapeHtml(s.contact_note)}</textarea></div>
+        <button class="btn btn-primary btn-block" onclick="saveRsvSettings()">${t('save')}</button>
+        <button class="btn btn-ghost btn-block" style="margin-top:8px;" onclick="regenRsvSlug()"><i class="fa-solid fa-rotate"></i> ${t('rsv_regen')}</button>
         <div class="error-text" id="rsvSettingsError"></div>`;
     document.getElementById('rsvDur').onchange = function () { document.getElementById('rsvDurCustom').style.display = this.value === 'custom' ? '' : 'none'; };
     openSheet('rsvSettingsOverlay');
@@ -4311,17 +4460,17 @@ async function saveRsvSettings() {
     if (!requireOnline()) return;
     const err = document.getElementById('rsvSettingsError'); err.textContent = '';
     const g = id => document.getElementById(id);
-    const work_hours = RSV_DAYS.map(([d]) => ({
+    const work_hours = RSV_DAY_ORDER.map(d => ({
         d, open: document.querySelector(`[data-wh-open="${d}"]`).checked,
         from: document.querySelector(`[data-wh-from="${d}"]`).value || '10:00', to: document.querySelector(`[data-wh-to="${d}"]`).value || '23:00'
     }));
-    if (work_hours.some(h => h.open && h.from === h.to)) { err.textContent = 'وقت الفتح والإقفال مينفعش يكونوا نفس الساعة'; return; }
+    if (work_hours.some(h => h.open && h.from === h.to)) { err.textContent = t('rsv_v_hours'); return; }
     const dur = g('rsvDur').value === 'custom' ? parseInt(g('rsvDurCustom').value, 10) : parseInt(g('rsvDur').value, 10);
-    if (!(dur >= 15 && dur <= 480)) { err.textContent = 'مدة الحجز لازم تكون بين 15 و480 دقيقة'; return; }
+    if (!(dur >= 15 && dur <= 480)) { err.textContent = t('rsv_v_dur'); return; }
     const days = parseInt(g('rsvDays').value, 10);
-    if (!(days >= 1 && days <= 180)) { err.textContent = 'عدد الأيام بين 1 و180'; return; }
+    if (!(days >= 1 && days <= 180)) { err.textContent = t('rsv_v_days'); return; }
     const zones = g('rsvZones').value.split(/[,،\n]/).map(x => x.trim()).filter(Boolean);
-    if (g('rsvZonesOn').checked && !zones.length) { err.textContent = 'اكتب منطقة واحدة على الأقل'; return; }
+    if (g('rsvZonesOn').checked && !zones.length) { err.textContent = t('rsv_v_zones'); return; }
     const cfg = {
         enabled: g('rsvEnabled').checked, work_hours, duration_min: dur, slot_step_min: parseInt(g('rsvStep').value, 10),
         min_notice_min: parseInt(g('rsvNotice').value, 10), max_days_ahead: days, hold_min: parseInt(g('rsvHold').value, 10),
@@ -4330,13 +4479,13 @@ async function saveRsvSettings() {
     };
     try {
         rsvSettings = await rpc('rsv_save_settings', { p_cfg: cfg }); rsvSetLast = Date.now();
-        closeSheet('rsvSettingsOverlay'); showToast('تم حفظ إعدادات الحجز', 'success');
+        closeSheet('rsvSettingsOverlay'); showToast(t('rsv_saved'), 'success');
         renderRsvSettingsSummary(); renderTables();
     } catch (e) { err.textContent = rsvErrMsg(e); }
 }
 async function regenRsvSlug() {
-    if (!requireOnline() || !confirm('اللينك القديم وكود الـ QR المطبوع هيبطلوا يشتغلوا. تكمل؟')) return;
-    try { rsvSettings = await rpc('rsv_regen_slug'); closeSheet('rsvSettingsOverlay'); renderRsvSettingsSummary(); showToast('تم تغيير اللينك', 'success'); }
+    if (!requireOnline() || !confirm(t('rsv_regen_confirm'))) return;
+    try { rsvSettings = await rpc('rsv_regen_slug'); closeSheet('rsvSettingsOverlay'); renderRsvSettingsSummary(); showToast(t('rsv_regen_done'), 'success'); }
     catch (e) { showToast(rsvErrMsg(e), 'error'); }
 }
 
@@ -4346,6 +4495,7 @@ function rsvTableSheetInit(table) {
     const area = document.getElementById('editTableArea'), bk = document.getElementById('editTableBookable');
     const prev = document.getElementById('editTablePhotoPreview'), rm = document.getElementById('editTablePhotoRemove'), file = document.getElementById('editTablePhoto');
     if (!area) return;
+    area.placeholder = t('rsv_tbl_zone_ph');
     area.value = (table && table.area) || '';
     bk.checked = table ? table.bookable !== false : true;
     file.value = ''; prev.hidden = true; prev.removeAttribute('src'); rm.hidden = true;
@@ -4358,7 +4508,7 @@ function rsvTableSheetInit(table) {
         const f = file.files && file.files[0]; if (!f) return;
         const rd = new SafeImageReader();
         rd.onload = ev => { rsvPhotoChange = ev.target.result; prev.src = rsvPhotoChange; prev.hidden = false; rm.hidden = false; };
-        rd.onerror = () => { showToast('الصورة غير صالحة (PNG/JPG/WEBP حتى 3MB)', 'error'); file.value = ''; };
+        rd.onerror = () => { showToast(t('rsv_tbl_photo_bad'), 'error'); file.value = ''; };
         rd.readAsDataURL(f);
     };
     rm.onclick = () => { rsvPhotoChange = ''; prev.hidden = true; prev.removeAttribute('src'); rm.hidden = true; file.value = ''; };
@@ -4366,6 +4516,6 @@ function rsvTableSheetInit(table) {
 async function rsvSaveTablePhoto(tableId) {
     if (rsvPhotoChange === undefined || !tableId) return;
     try { await rpc('rsv_set_table_photo', { p_table: tableId, p_image: rsvPhotoChange || null }); }
-    catch (e) { showToast('تعذّر حفظ صورة الترابيزة', 'error'); }
+    catch (e) { showToast(t('rsv_tbl_photo_fail'), 'error'); }
     rsvPhotoChange = undefined;
 }
