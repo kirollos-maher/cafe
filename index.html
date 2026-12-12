@@ -111,6 +111,9 @@
                         <button class="dropdown-item" onclick="navigateTo('view-shift-history'); closeHamburgerMenu();">
                             <i class="fa-solid fa-clock-rotate-left"></i> <span data-i18n="shift_history">سجل الشيفتات</span>
                         </button>
+                        <button class="dropdown-item" id="rsvMenuItem" style="display:none;" onclick="navigateTo('view-reservations'); closeHamburgerMenu();">
+                            <i class="fa-solid fa-calendar-check"></i> <span>الحجوزات</span> <span class="rsv-badge" id="rsvBadge" hidden>0</span>
+                        </button>
                         <div class="dropdown-divider"></div>
                         <button class="dropdown-item" onclick="navigateTo('view-settings'); closeHamburgerMenu();">
                             <i class="fa-solid fa-sliders"></i> <span data-i18n="settings">الإعدادات</span>
@@ -163,7 +166,15 @@
         <!-- TABLES -->
         <div class="view" id="view-tables">
             <div class="section-title" data-i18n="tables">الطاولات</div>
+            <div id="rsvTablesBar"></div>
             <div class="tables-grid" id="tablesGrid"></div>
+        </div>
+
+        <!-- RESERVATIONS -->
+        <div class="view" id="view-reservations">
+            <div class="section-title">الحجوزات</div>
+            <div class="filter-tabs rsv-tabs" id="rsvTabs"></div>
+            <div id="rsvList"></div>
         </div>
 
         <!-- KITCHEN -->
@@ -523,6 +534,12 @@
             <input type="hidden" id="editTableId">
             <div class="field"><label data-i18n="table_number">رقم الطاولة</label><input type="number" id="editTableNumber" class="mono" min="1" placeholder="1"></div>
             <div class="field"><label data-i18n="capacity">السعة (أشخاص)</label><input type="number" id="editTableCapacity" class="mono" min="1" placeholder="4"></div>
+            <div class="field"><label>المنطقة / Zone (للحجز الأونلاين)</label><input type="text" id="editTableArea" maxlength="40" list="tableZonesList" placeholder="مثال: داخلي"><datalist id="tableZonesList"></datalist></div>
+            <div class="field"><label class="rsv-check"><input type="checkbox" id="editTableBookable" checked> <span>متاحة للحجز الأونلاين</span></label></div>
+            <div class="field"><label>صورة الترابيزة (بتظهر للعميل في صفحة الحجز)</label>
+                <input type="file" id="editTablePhoto" accept="image/png,image/jpeg,image/webp">
+                <div class="rsv-photo-row"><img id="editTablePhotoPreview" alt="" hidden><button type="button" class="btn btn-ghost btn-xs" id="editTablePhotoRemove" hidden>حذف الصورة</button></div>
+            </div>
             <div class="field"><label data-i18n="status">الحالة</label>
                 <select id="editTableStatus">
                     <option value="available" data-i18n="available">متاحة</option>
@@ -544,6 +561,18 @@
             <div id="shiftHistoryList"></div>
         </div>
     </div>
+
+    <!-- Reservation Settings Sheet -->
+    <div class="overlay" id="rsvSettingsOverlay">
+        <div class="sheet">
+            <div class="sheet-handle"></div>
+            <div class="sheet-title"><span>إعدادات الحجز</span><button class="close-x" onclick="closeSheet('rsvSettingsOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
+            <div id="rsvSettingsBody"></div>
+        </div>
+    </div>
+
+    <!-- QR poster (للطباعة / حفظ PDF) -->
+    <div id="rsvPoster" aria-hidden="true"></div>
 
     <div class="toast" id="toast"></div>
 
