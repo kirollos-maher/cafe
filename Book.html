@@ -12,10 +12,11 @@
 </head>
 <body>
 <main class="wrap">
+  <button type="button" id="langBtn" class="lang" aria-label="Language">English</button>
   <header class="top">
-    <div class="logo" aria-hidden="true">🍽️</div>
-    <h1 id="bizName">جاري التحميل…</h1>
-    <p class="sub" id="subTitle">احجز ترابيزتك في أقل من دقيقة</p>
+    <div class="logo" id="logoBox" hidden><img id="logoImg" alt=""></div>
+    <h1 id="bizName" data-i18n="loading">جاري التحميل…</h1>
+    <p class="sub" data-i18n="subtitle">احجز ترابيزتك في أقل من دقيقة</p>
   </header>
 
   <div id="msg" class="notice" hidden></div>
@@ -23,43 +24,43 @@
   <!-- نموذج الحجز -->
   <section id="formView" hidden>
     <div class="card">
-      <div class="step"><span class="n">1</span> اليوم وعدد الأفراد</div>
-      <label class="lbl" for="dateIn">اليوم</label>
+      <div class="step"><span class="n">1</span> <span data-i18n="step_date">اليوم وعدد الأفراد</span></div>
+      <label class="lbl" for="dateIn" data-i18n="lbl_date">اليوم</label>
       <input type="date" id="dateIn" class="inp">
-      <label class="lbl" for="partyVal">عدد الأفراد</label>
+      <label class="lbl" for="partyVal" data-i18n="lbl_party">عدد الأفراد</label>
       <div class="stepper">
-        <button type="button" id="partyMinus" class="sbtn" aria-label="تقليل">−</button>
+        <button type="button" id="partyMinus" class="sbtn" aria-label="−">−</button>
         <output id="partyVal" class="pval">2</output>
-        <button type="button" id="partyPlus" class="sbtn" aria-label="زيادة">+</button>
+        <button type="button" id="partyPlus" class="sbtn" aria-label="+">+</button>
       </div>
     </div>
 
     <div class="card" id="slotsCard" hidden>
-      <div class="step"><span class="n">2</span> الساعة</div>
+      <div class="step"><span class="n">2</span> <span data-i18n="step_time">الساعة</span></div>
       <div id="slots" class="slots"></div>
       <p id="slotsEmpty" class="hint" hidden></p>
     </div>
 
     <div class="card" id="zonesCard" hidden>
-      <div class="step"><span class="n">3</span> المكان</div>
+      <div class="step"><span class="n">3</span> <span data-i18n="step_zone">المكان</span></div>
       <div id="zones" class="zones"></div>
     </div>
 
     <div class="card" id="pickCard" hidden>
-      <div class="step"><span class="n" id="pickNum">3</span> ترابيزتك</div>
+      <div class="step"><span class="n" id="pickNum">3</span> <span data-i18n="step_table">ترابيزتك</span></div>
       <div id="pick" class="pick"></div>
     </div>
 
     <div class="card" id="detailsCard" hidden>
-      <div class="step"><span class="n" id="detNum">4</span> بياناتك</div>
-      <label class="lbl" for="nameIn">اسم الحجز</label>
-      <input type="text" id="nameIn" class="inp" maxlength="60" autocomplete="name" placeholder="الاسم">
-      <label class="lbl" for="phoneIn">رقم الموبايل</label>
+      <div class="step"><span class="n" id="detNum">4</span> <span data-i18n="step_details">بياناتك</span></div>
+      <label class="lbl" for="nameIn" data-i18n="lbl_name">اسم الحجز</label>
+      <input type="text" id="nameIn" class="inp" maxlength="60" autocomplete="name" data-i18n-ph="ph_name" placeholder="الاسم">
+      <label class="lbl" for="phoneIn" data-i18n="lbl_phone">رقم الموبايل</label>
       <input type="tel" id="phoneIn" class="inp ltr" maxlength="20" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
-      <label class="lbl" for="notesIn">ملاحظات (اختياري)</label>
+      <label class="lbl" for="notesIn" data-i18n="lbl_notes">ملاحظات (اختياري)</label>
       <textarea id="notesIn" class="inp" maxlength="200" rows="2"></textarea>
-      <button type="button" id="submitBtn" class="btn">تأكيد طلب الحجز</button>
-      <p class="hint">الحجز بيكون «قيد التأكيد» لحد ما المكان يأكده معاك.</p>
+      <button type="button" id="submitBtn" class="btn" data-i18n="btn_submit">تأكيد طلب الحجز</button>
+      <p class="hint" data-i18n="hint_pending">الحجز بيكون «قيد التأكيد» لحد ما المكان يأكده معاك.</p>
     </div>
   </section>
 
@@ -71,8 +72,8 @@
       <p id="stText" class="hint"></p>
       <dl class="facts" id="stFacts"></dl>
       <div id="stContact" class="contact" hidden></div>
-      <button type="button" id="cancelBtn" class="btn ghost" hidden>إلغاء الحجز</button>
-      <button type="button" id="newBtn" class="btn ghost" hidden>حجز جديد</button>
+      <button type="button" id="cancelBtn" class="btn ghost" hidden data-i18n="btn_cancel">إلغاء الحجز</button>
+      <button type="button" id="newBtn" class="btn ghost" hidden data-i18n="btn_new">حجز جديد</button>
     </div>
   </section>
 </main>
