@@ -3,9 +3,11 @@
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--tx);font-family:'Cairo',system-ui,sans-serif;line-height:1.6;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-.wrap{max-width:480px;margin:0 auto;padding:16px 14px 40px}
+.wrap{max-width:480px;margin:0 auto;padding:16px 14px 40px;position:relative}
 .top{text-align:center;padding:10px 0 14px}
-.logo{font-size:38px}
+.logo{font-size:38px;line-height:1}
+.logo img{width:48px;height:48px;border-radius:50%;object-fit:cover;display:block;margin:0 auto}
+.lang{position:absolute;top:calc(10px + env(safe-area-inset-top));inset-inline-end:12px;background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:16px;padding:4px 12px;font:inherit;font-size:12px;cursor:pointer}
 h1{margin:4px 0 0;font-size:22px;font-weight:800}
 h2{margin:6px 0;font-size:20px}
 .sub,.hint{color:var(--tx2);font-size:13px;margin:4px 0}
