@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: https:; connect-src https://bccuzjjnrqnmqwcypucr.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>حجز ترابيزة</title>
+<link rel="stylesheet" href="vendor/fonts/cairo.css">
+<link rel="stylesheet" href="book.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <div class="logo" aria-hidden="true">🍽️</div>
+    <h1 id="bizName">جاري التحميل…</h1>
+    <p class="sub" id="subTitle">احجز ترابيزتك في أقل من دقيقة</p>
+  </header>
+
+  <div id="msg" class="notice" hidden></div>
+
+  <!-- نموذج الحجز -->
+  <section id="formView" hidden>
+    <div class="card">
+      <div class="step"><span class="n">1</span> اليوم وعدد الأفراد</div>
+      <label class="lbl" for="dateIn">اليوم</label>
+      <input type="date" id="dateIn" class="inp">
+      <label class="lbl" for="partyVal">عدد الأفراد</label>
+      <div class="stepper">
+        <button type="button" id="partyMinus" class="sbtn" aria-label="تقليل">−</button>
+        <output id="partyVal" class="pval">2</output>
+        <button type="button" id="partyPlus" class="sbtn" aria-label="زيادة">+</button>
+      </div>
+    </div>
+
+    <div class="card" id="slotsCard" hidden>
+      <div class="step"><span class="n">2</span> الساعة</div>
+      <div id="slots" class="slots"></div>
+      <p id="slotsEmpty" class="hint" hidden></p>
+    </div>
+
+    <div class="card" id="zonesCard" hidden>
+      <div class="step"><span class="n">3</span> المكان</div>
+      <div id="zones" class="zones"></div>
+    </div>
+
+    <div class="card" id="pickCard" hidden>
+      <div class="step"><span class="n" id="pickNum">3</span> ترابيزتك</div>
+      <div id="pick" class="pick"></div>
+    </div>
+
+    <div class="card" id="detailsCard" hidden>
+      <div class="step"><span class="n" id="detNum">4</span> بياناتك</div>
+      <label class="lbl" for="nameIn">اسم الحجز</label>
+      <input type="text" id="nameIn" class="inp" maxlength="60" autocomplete="name" placeholder="الاسم">
+      <label class="lbl" for="phoneIn">رقم الموبايل</label>
+      <input type="tel" id="phoneIn" class="inp ltr" maxlength="20" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
+      <label class="lbl" for="notesIn">ملاحظات (اختياري)</label>
+      <textarea id="notesIn" class="inp" maxlength="200" rows="2"></textarea>
+      <button type="button" id="submitBtn" class="btn">تأكيد طلب الحجز</button>
+      <p class="hint">الحجز بيكون «قيد التأكيد» لحد ما المكان يأكده معاك.</p>
+    </div>
+  </section>
+
+  <!-- حالة الحجز -->
+  <section id="statusView" hidden>
+    <div class="card center">
+      <div id="stIcon" class="bigicon" aria-hidden="true"></div>
+      <h2 id="stTitle"></h2>
+      <p id="stText" class="hint"></p>
+      <dl class="facts" id="stFacts"></dl>
+      <div id="stContact" class="contact" hidden></div>
+      <button type="button" id="cancelBtn" class="btn ghost" hidden>إلغاء الحجز</button>
+      <button type="button" id="newBtn" class="btn ghost" hidden>حجز جديد</button>
+    </div>
+  </section>
+</main>
+<script src="config.js"></script>
+<script src="book.js"></script>
+</body>
+</html>
