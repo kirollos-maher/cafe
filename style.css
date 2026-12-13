@@ -1531,3 +1531,20 @@ input[type="checkbox"][id^="perm"] { width: 20px !important; height: 20px; flex:
     #rsvPoster img { width: 360px; height: 360px; }
     #rsvPoster .rsv-poster-link { direction: ltr; font-size: 14px; margin-top: 16px; word-break: break-all; }
 }
+
+/* ============================================================
+   SETTINGS GROUPS (toggles)
+   ============================================================ */
+.set-group { background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 10px; overflow: hidden; }
+.set-group > summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 14px; cursor: pointer; font-weight: 700; user-select: none; }
+.set-group > summary::-webkit-details-marker { display: none; }
+.set-group > summary:active { background: var(--bg-hover); }
+.set-group .set-ic { color: var(--primary); width: 20px; text-align: center; }
+.set-group .set-title { flex: 1; }
+.set-group .set-count { background: var(--bg-input); color: var(--text-secondary); border-radius: 10px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+.set-group .set-chev { color: var(--text-muted); font-size: 12px; transition: transform .2s; }
+.set-group[open] .set-chev { transform: rotate(180deg); }
+.set-group[open] > summary { border-bottom: 1px solid var(--border); }
+.set-group .set-body { padding: 4px 14px 14px; }
+.set-group .set-body .section-title:first-child { margin-top: 8px; }
+.set-group .set-body .panel { background: transparent; border: 0; box-shadow: none; padding: 0; margin-top: 8px; }
