@@ -3434,49 +3434,51 @@ function renderSettings() {
     const currentTheme = localStorage.getItem('platepro_theme') || 'dark';
     const isDark = currentTheme === 'dark';
 
-    el.innerHTML = `<div class="section-title" data-i18n="appearance">المظهر</div>
-                        <div class="theme-toggle">
-                            <div class="toggle-icons">
-                                <i class="fa-solid fa-moon icon-moon"></i>
-                                <i class="fa-solid fa-sun icon-sun"></i>
-                            </div>
-                            <div class="toggle-switch ${!isDark ? 'active' : ''}" id="themeToggle" onclick="toggleTheme()">
-                                <div class="toggle-slider"></div>
-                            </div>
-                            <span class="toggle-label" id="themeToggleLabel">${isDark ? t('dark') : t('light')}</span>
-                        </div>
-                        
-                        <div class="section-title" data-i18n="logo">الشعار</div>
-                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                            ${businessLogo ? `<img src="${safeImg(businessLogo)}" style="width:60px;height:60px;border-radius:50%;border:2px solid var(--primary);object-fit:cover;">` : '<span style="color:var(--text-muted);">' + t('no_logo') + '</span>'}
-                            <button class="btn btn-primary btn-sm" onclick="openLogoSettings()"><i class="fa-solid fa-pen"></i> ${t('edit_logo')}</button>
-                        </div>
-                        
-                        <div class="section-title" data-i18n="fees">الرسوم والضرائب</div>
-                        <div class="list-row"><div class="row-title" data-i18n="service_fee_label">رسوم الخدمة</div><div class="row-value mono">${serviceFeePercent}%</div></div>
-                        <div class="list-row"><div class="row-title" data-i18n="vat_label">ضريبة القيمة المضافة (VAT)</div><div class="row-value mono">${vatPercent}%</div></div>
-                        <button class="btn btn-primary btn-sm btn-block" onclick="openFeesSettings()"><i class="fa-solid fa-pen"></i> ${t('edit_fees')}</button>
-                        
-                        <div class="section-title" data-i18n="menu_categories">التصنيفات</div>
-                        <button class="btn btn-primary btn-sm" onclick="openCategorySheet()"><i class="fa-solid fa-plus"></i> إضافة تصنيف</button>
-                        <div class="panel" id="settingsCategoriesList"></div>
-                        
-                        <div class="section-title">الحجوزات</div>
-                        <div class="panel" id="rsvSettingsSummary"></div>
-                        
-                        <div class="section-title" data-i18n="manage_tables">إدارة الطاولات</div>
-                        <button class="btn btn-primary btn-sm" onclick="openTableManagementSheet()"><i class="fa-solid fa-plus"></i> ${t('add_table')}</button>
-                        <div class="panel" id="settingsTablesList"></div>
-                        
-                        <div class="section-title" data-i18n="payment_methods">طرق الدفع</div>
-                        <button class="btn btn-primary btn-sm" onclick="openPaymentMethodSheet()"><i class="fa-solid fa-plus"></i> ${t('add')}</button>
-                        <div class="panel" id="settingsPaymentMethods"></div>
-                        
-                        <div class="section-title" data-i18n="employees">الموظفين</div>
-                        <button class="btn btn-primary btn-sm" onclick="openEmployeeSheet()"><i class="fa-solid fa-plus"></i> ${t('add')}</button>
-                        <div class="panel" id="settingsEmployees"></div>
-                        
-                        <button class="btn btn-ghost btn-block" style="margin-top:16px;" onclick="switchBusiness()"><i class="fa-solid fa-right-left"></i> ${t('switch_business')}</button>`;
+    const open = rsvSetOpenState();
+    const grp = (key, icon, title, extra, body) => `
+        <details class="set-group" data-key="${key}" ${open[key] ? 'open' : ''}>
+            <summary><i class="fa-solid ${icon} set-ic"></i><span class="set-title">${title}</span>${extra}<i class="fa-solid fa-chevron-down set-chev"></i></summary>
+            <div class="set-body">${body}</div>
+        </details>`;
+    const count = n => `<span class="set-count">${n}</span>`;
+
+    el.innerHTML =
+        grp('appearance', 'fa-palette', t('set_g_appearance'), '', `
+            <div class="section-title" data-i18n="appearance">المظهر</div>
+            <div class="theme-toggle">
+                <div class="toggle-icons">
+                    <i class="fa-solid fa-moon icon-moon"></i>
+                    <i class="fa-solid fa-sun icon-sun"></i>
+                </div>
+                <div class="toggle-switch ${!isDark ? 'active' : ''}" id="themeToggle" onclick="toggleTheme()">
+                    <div class="toggle-slider"></div>
+                </div>
+                <span class="toggle-label" id="themeToggleLabel">${isDark ? t('dark') : t('light')}</span>
+            </div>
+            <div class="section-title" data-i18n="logo">الشعار</div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                ${businessLogo ? `<img src="${safeImg(businessLogo)}" style="width:60px;height:60px;border-radius:50%;border:2px solid var(--primary);object-fit:cover;">` : '<span style="color:var(--text-muted);">' + t('no_logo') + '</span>'}
+                <button class="btn btn-primary btn-sm" onclick="openLogoSettings()"><i class="fa-solid fa-pen"></i> ${t('edit_logo')}</button>
+            </div>`) +
+        grp('fees', 'fa-percent', t('fees'), `<span class="set-count mono">${serviceFeePercent}% · ${vatPercent}%</span>`, `
+            <div class="list-row"><div class="row-title" data-i18n="service_fee_label">رسوم الخدمة</div><div class="row-value mono">${serviceFeePercent}%</div></div>
+            <div class="list-row"><div class="row-title" data-i18n="vat_label">ضريبة القيمة المضافة (VAT)</div><div class="row-value mono">${vatPercent}%</div></div>
+            <button class="btn btn-primary btn-sm btn-block" onclick="openFeesSettings()"><i class="fa-solid fa-pen"></i> ${t('edit_fees')}</button>`) +
+        grp('categories', 'fa-tags', t('menu_categories'), count(menuCategories.length), `
+            <button class="btn btn-primary btn-sm" onclick="openCategorySheet()"><i class="fa-solid fa-plus"></i> ${t('add')}</button>
+            <div class="panel" id="settingsCategoriesList"></div>`) +
+        grp('tables', 'fa-chair', t('manage_tables'), count(tables.length), `
+            <button class="btn btn-primary btn-sm" onclick="openTableManagementSheet()"><i class="fa-solid fa-plus"></i> ${t('add_table')}</button>
+            <div class="panel" id="settingsTablesList"></div>`) +
+        grp('reservations', 'fa-calendar-check', t('rsv_title'), '<span class="badge badge-inactive" id="rsvGroupBadge" hidden></span>', `
+            <div class="panel" id="rsvSettingsSummary"></div>`) +
+        grp('payments', 'fa-credit-card', t('payment_methods'), count(paymentMethods.length), `
+            <button class="btn btn-primary btn-sm" onclick="openPaymentMethodSheet()"><i class="fa-solid fa-plus"></i> ${t('add')}</button>
+            <div class="panel" id="settingsPaymentMethods"></div>`) +
+        grp('employees', 'fa-users', t('employees'), count(employees.length), `
+            <button class="btn btn-primary btn-sm" onclick="openEmployeeSheet()"><i class="fa-solid fa-plus"></i> ${t('add')}</button>
+            <div class="panel" id="settingsEmployees"></div>`) +
+        `<button class="btn btn-ghost btn-block" style="margin-top:16px;" onclick="switchBusiness()"><i class="fa-solid fa-right-left"></i> ${t('switch_business')}</button>`;
 
     renderSettingsTables();
     renderSettingsPaymentMethods();
@@ -4393,6 +4395,8 @@ async function renderRsvSettingsSummary() {
         if (!rsvSettings) { el.innerHTML = `<div class="empty" style="padding:12px;">${t('rsv_s_fail')}</div>`; return; }
     }
     const s = rsvSettings, link = rsvBookingLink();
+    const gb = document.getElementById('rsvGroupBadge');
+    if (gb) { gb.hidden = false; gb.textContent = s.enabled ? t('rsv_s_on') : t('rsv_s_off'); gb.className = 'badge ' + (s.enabled ? 'badge-success' : 'badge-inactive'); }
     el.innerHTML = `
         <div class="list-row"><div class="row-title">${t('rsv_s_online')}</div><div class="row-value"><span class="badge ${s.enabled ? 'badge-success' : 'badge-inactive'}">${s.enabled ? t('rsv_s_on') : t('rsv_s_off')}</span></div></div>
         <div class="list-row"><div><div class="row-title">${t('rsv_s_link')}</div><div class="row-sub mono" dir="ltr" style="word-break:break-all;">${escapeHtml(link)}</div></div></div>
@@ -4519,3 +4523,14 @@ async function rsvSaveTablePhoto(tableId) {
     catch (e) { showToast(t('rsv_tbl_photo_fail'), 'error'); }
     rsvPhotoChange = undefined;
 }
+
+// ---------- مجموعات الإعدادات (toggles) ----------
+function rsvSetOpenState() { try { return JSON.parse(localStorage.getItem('nizam_set_open') || '{}') || {}; } catch (e) { return {}; } }
+document.addEventListener('toggle', e => {
+    const d = e.target;
+    if (!d || !d.matches || !d.matches('details.set-group')) return;
+    const s = rsvSetOpenState(); s[d.dataset.key] = d.open;
+    try { localStorage.setItem('nizam_set_open', JSON.stringify(s)); } catch (err) { /* ignore */ }
+}, true);
+Object.assign(translations.ar, { set_g_appearance: 'المظهر والشعار' });
+Object.assign(translations.en, { set_g_appearance: 'Appearance & logo' });
